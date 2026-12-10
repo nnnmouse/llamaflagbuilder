@@ -1,0 +1,3727 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>llama.cpp Preset Builder</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #fffbeb;
+        --panel: #ffffff;
+        --panel-2: #f4efd8;
+        --text: #1f1f1f;
+        --muted: #6c664b;
+        --border: #dcd5bc;
+        --accent: #a3144d;
+        --accent-text: #fffbeb;
+        --ok: #14710a;
+        --warn: #7d6711;
+        --err: #cb3a2a;
+        --override: #f7ecc4;
+        --shadow:
+          0 1px 2px rgba(31, 31, 31, 0.06), 0 3px 10px rgba(31, 31, 31, 0.05);
+        --mono:
+          ui-monospace, SFMono-Regular, "Cascadia Code", Consolas,
+          "Liberation Mono", monospace;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #1e1f29;
+        --panel: #282a36;
+        --panel-2: #313444;
+        --text: #f8f8f2;
+        --muted: #a6a9b8;
+        --border: #44475a;
+        --accent: #bd93f9;
+        --accent-text: #1e1f29;
+        --ok: #50fa7b;
+        --warn: #f1fa8c;
+        --err: #ff5555;
+        --override: #363526;
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.45 system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <lp-app></lp-app>
+
+    <script>
+      "use strict";
+
+      /* =====================================================================
+   Built-in defaults (from the user's preset file)
+   ===================================================================== */
+      const GLOBAL_INI = String.raw`[*]
+version = 1
+load-mode = dio
+fit = off
+n-gpu-layers = all
+kv-unified = true
+parallel = 1
+flash-attn = on
+threads = 6
+repeat-penalty = 1.0
+min-p = 0.0
+reasoning-preserve = false
+reasoning-format = deepseek
+sleep-idle-seconds = 600
+jinja = on`;
+
+      const FILLER_INI = String.raw`[gemmae4b]
+model = /model/location
+model-draft = /model/draft/location
+mmproj = /model/proj/location
+chat-template-file = /model/chattemplate/location
+parallel = 4
+ctx-size = 65536
+spec-type = draft-mtp
+spec-draft-n-max = 2
+spec-draft-ngl = all
+spec-draft-type-k = q8_0
+spec-draft-type-v = q8_0
+image-min-tokens = 560
+image-max-tokens = 1120
+batch-size = 2048
+ubatch-size = 2048
+cache-ram = 8192
+ctx-checkpoints = 10
+cache-type-k = q8_0
+cache-type-v = q8_0
+temp = 1.0
+top-k = 64
+top-p = 0.95
+
+[gemmamoe]
+model = /model/location
+model-draft = /model/draft/location
+chat-template-file = /model/chattemplate/location
+parallel = 1
+ctx-size = 32768
+cpu-moe = on
+moe-cache-mib = 4000
+moe-cache-cpu-share = 0.95
+spec-type = draft-mtp
+spec-draft-n-max = 2
+spec-draft-ngl = all
+spec-draft-cpu-moe = on
+spec-draft-type-k = q8_0
+spec-draft-type-v = q8_0
+cache-ram = 8192
+ctx-checkpoints = 10
+cache-type-k = q8_0
+cache-type-v = q8_0
+temp = 1.0
+top-k = 64
+top-p = 0.95
+
+[gemmamoelargecontext]
+model = /model/location
+chat-template-file = /model/chattemplate/location
+parallel = 1
+ctx-size = 131072
+cpu-moe = on
+moe-cache-mib = 3000
+moe-cache-cpu-share = 0.95
+cache-ram = 8192
+ctx-checkpoints = 10
+cache-type-k = q8_0
+cache-type-v = q8_0
+temp = 1.0
+top-k = 64
+top-p = 0.95
+
+[qwenmoe]
+model = /model/location
+parallel = 1
+ctx-size = 32768
+ctx-checkpoints = 10
+cache-ram = 8192
+lazy-mode = on
+cpu-moe = on
+moe-cache-mib = 3000
+moe-cache-cpu-share = 0.95
+cache-type-k = q8_0
+cache-type-v = q8_0
+spec-draft-type-k = q8_0
+spec-draft-type-v = q8_0
+temp = 1.0
+top-k = 20
+top-p = 0.95
+spec-type = draft-mtp
+spec-draft-n-max = 2
+spec-draft-ngl = all
+spec-draft-cpu-moe = on
+
+[qwenmoehctx]
+model = /model/location
+parallel = 1
+ctx-size = 131072
+ctx-checkpoints = 10
+cache-ram = 8192
+lazy-mode = on
+cpu-moe = on
+moe-cache-mib = 2000
+moe-cache-cpu-share = 0.95
+cache-type-k = q8_0
+cache-type-v = q8_0
+temp = 1.0
+top-k = 20
+top-p = 0.95`;
+
+      /* =====================================================================
+   Flag schema (from the llama-server README)
+   types: bool (flag only), nbool (--x / --no-x), pbool (preset-only bool),
+          int, float, text, path, select, ngl, chips, pair
+   ===================================================================== */
+      const KVT = [
+        "f32",
+        "f16",
+        "bf16",
+        "f8_e4m3",
+        "q8_0",
+        "q4_0",
+        "q4_1",
+        "iq4_nl",
+        "q5_0",
+        "q5_1",
+      ];
+      const TEMPLATES =
+        "bailing bailing-think bailing2 chatglm3 chatglm4 chatml command-r deepseek deepseek-ocr deepseek2 deepseek3 exaone-moe exaone3 exaone4 falcon3 gemma gigachat glmedge gpt-oss granite granite-4.0 granite-4.1 grok-2 hunyuan-dense hunyuan-moe hunyuan-vl kimi-k2 llama2 llama2-sys llama2-sys-bos llama2-sys-strip llama3 llama4 megrez minicpm mistral-v1 mistral-v3 mistral-v3-tekken mistral-v7 mistral-v7-tekken monarch openchat orion pangu-embedded phi3 phi4 rwkv-world seed_oss smolvlm solar-open vicuna vicuna-orca yandex zephyr".split(
+          " ",
+        );
+      const SPEC_TYPES =
+        "none,draft-simple,draft-eagle3,draft-mtp,draft-dflash,draft-dspark,draft-dflash2,draft-lilicorr,ngram-simple,ngram-map-k,ngram-map-k4v,ngram-mod,ngram-cache".split(
+          ",",
+        );
+      const SAMPLERS =
+        "penalties;dry;top_n_sigma;top_k;typ_p;top_p;min_p;xtc;temperature".split(
+          ";",
+        );
+      const TOOLS =
+        "all,read_file,file_glob_search,grep_search,exec_shell_command,write_file,edit_file,get_info".split(
+          ",",
+        );
+      const ONOFFAUTO = ["on", "off", "auto"];
+      const PRIO = [
+        ["-1", "low (-1)"],
+        ["0", "normal (0)"],
+        ["1", "medium (1)"],
+        ["2", "high (2)"],
+        ["3", "realtime (3)"],
+      ];
+      const PRIO_B = PRIO.slice(1);
+      const BIN01 = [
+        ["0", "0 — off"],
+        ["1", "1 — on"],
+      ];
+      const ROUTER_CTL =
+        "Controlled by the router: removed or overwritten when a preset is loaded.";
+      const ROUTER_LVL =
+        "Router-level option: normally passed on the router command line, not inside a model preset.";
+
+      const GROUPS = [
+        ["model", "Model & files"],
+        ["ctx", "Context, batching & slots"],
+        ["gpu", "GPU offload, memory & loading"],
+        ["kv", "KV cache types"],
+        ["cpu", "CPU & threads"],
+        ["sampling", "Sampling"],
+        ["penalty", "Repetition penalties & DRY"],
+        ["constrain", "Grammar & output constraints"],
+        ["chat", "Chat template & reasoning"],
+        ["spec", "Speculative decoding"],
+        ["specadv", "Speculative decoding · draft CPU & n-gram tuning"],
+        ["mm", "Multimodal (vision, audio, video, TTS)"],
+        ["server", "Server & endpoints"],
+        ["net", "Network, auth & CORS"],
+        ["tools", "Llama Chat UI, tools & MCP"],
+        ["lora", "LoRA, control vectors & overrides"],
+        ["rope", "RoPE / YaRN"],
+        ["log", "Logging"],
+        ["router", "Router & preset-only options"],
+      ].map(([id, title]) => ({ id, title }));
+
+      const F = (key, type, group, desc, o = {}) => ({
+        key,
+        type,
+        group,
+        desc,
+        ...o,
+      });
+
+      const SCHEMA = [
+        // ---- model
+        F("model", "path", "model", "Model path to load", {
+          al: "-m",
+          ph: "C:\\models\\model.gguf",
+        }),
+        F(
+          "model-draft",
+          "path",
+          "model",
+          "Draft model for speculative decoding (MTP / DFlash / EAGLE head or small draft LLM)",
+          { al: "-md --spec-draft-model" },
+        ),
+        F("mmproj", "path", "model", "Multimodal projector file", {
+          al: "-mm",
+        }),
+        F(
+          "chat-template-file",
+          "path",
+          "model",
+          "Custom Jinja chat template file (default: template from model metadata)",
+        ),
+        F(
+          "hf-repo",
+          "text",
+          "model",
+          "Hugging Face repo <user>/<model>[:quant]; mmproj downloaded automatically if available",
+          { al: "-hf -hfr", ph: "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M" },
+        ),
+        F(
+          "hf-file",
+          "text",
+          "model",
+          "Hugging Face model file; overrides the quant in --hf-repo",
+          { al: "-hff" },
+        ),
+        F(
+          "hf-token",
+          "text",
+          "model",
+          "Hugging Face access token (default: HF_TOKEN env var)",
+          { al: "-hft" },
+        ),
+        F("model-url", "text", "model", "Model download URL", { al: "-mu" }),
+        F(
+          "docker-repo",
+          "text",
+          "model",
+          "Docker Hub model repo [<repo>/]<model>[:quant]",
+          { al: "-dr" },
+        ),
+        F(
+          "shard",
+          "text",
+          "model",
+          "Extra GGUF shards, comma separated (may live on other drives)",
+          { al: "--ple" },
+        ),
+        F(
+          "alias",
+          "text",
+          "model",
+          "Model name aliases, comma-separated (used by the API)",
+          { al: "-a", router: ROUTER_CTL },
+        ),
+        F(
+          "tags",
+          "text",
+          "model",
+          "Model tags, comma-separated (informational only)",
+        ),
+
+        // ---- ctx
+        F(
+          "ctx-size",
+          "int",
+          "ctx",
+          "Prompt context size (0 = loaded from model)",
+          { al: "-c", def: "0", step: 1024 },
+        ),
+        F("parallel", "int", "ctx", "Number of server slots (-1 = auto)", {
+          al: "-np",
+          def: "-1",
+        }),
+        F(
+          "kv-unified",
+          "nbool",
+          "ctx",
+          "Single unified KV buffer shared across all sequences",
+          { al: "-kvu", def: "enabled if slots = auto" },
+        ),
+        F(
+          "kv-unified-per-slot",
+          "int",
+          "ctx",
+          "Context limit per slot; without -c the KV pool is n_parallel × N",
+        ),
+        F("batch-size", "int", "ctx", "Logical maximum batch size", {
+          al: "-b",
+          def: "2048",
+          step: 256,
+        }),
+        F("ubatch-size", "int", "ctx", "Physical maximum batch size", {
+          al: "-ub",
+          def: "512",
+          step: 256,
+        }),
+        F(
+          "n-predict",
+          "int",
+          "ctx",
+          "Number of tokens to predict (-1 = infinity)",
+          { al: "-n --predict", def: "-1" },
+        ),
+        F(
+          "keep",
+          "int",
+          "ctx",
+          "Tokens to keep from the initial prompt (-1 = all)",
+          { def: "0" },
+        ),
+        F("ctx-checkpoints", "int", "ctx", "Max context checkpoints per slot", {
+          al: "-ctxcp --swa-checkpoints",
+          def: "32",
+        }),
+        F(
+          "checkpoint-min-step",
+          "int",
+          "ctx",
+          "Minimum spacing between checkpoints in tokens (0 = no minimum)",
+          { al: "-cms", def: "8192" },
+        ),
+        F(
+          "cache-ram",
+          "int",
+          "ctx",
+          "Max prompt cache size in MiB (-1 = no limit, 0 = disable)",
+          { al: "-cram", def: "8192", step: 1024 },
+        ),
+        F(
+          "cache-idle-slots",
+          "nbool",
+          "ctx",
+          "Save idle slots to the prompt cache on new task (requires cache-ram)",
+          { dv: 1 },
+        ),
+        F("cache-prompt", "nbool", "ctx", "Prompt caching", { dv: 1 }),
+        F(
+          "cache-reuse",
+          "int",
+          "ctx",
+          "Min chunk size to reuse from cache via KV shifting",
+          { def: "0" },
+        ),
+        F("cont-batching", "nbool", "ctx", "Continuous (dynamic) batching", {
+          al: "-cb",
+          dv: 1,
+        }),
+        F(
+          "context-shift",
+          "nbool",
+          "ctx",
+          "Context shift on infinite text generation",
+        ),
+        F("swa-full", "bool", "ctx", "Use full-size SWA cache"),
+        F(
+          "slot-prompt-similarity",
+          "float",
+          "ctx",
+          "How closely a prompt must match a slot to use it (0 = disabled)",
+          { al: "-sps", def: "0.10", step: 0.05 },
+        ),
+
+        // ---- gpu
+        F(
+          "n-gpu-layers",
+          "ngl",
+          "gpu",
+          "Max layers stored in VRAM: exact number, auto or all",
+          { al: "-ngl --gpu-layers", def: "auto" },
+        ),
+        F(
+          "fit",
+          "select",
+          "gpu",
+          "Adjust unset arguments to fit in device memory",
+          { al: "-fit", opts: ["on", "off"], def: "on" },
+        ),
+        F(
+          "fit-target",
+          "text",
+          "gpu",
+          "Target margin per device in MiB for --fit (comma-separated)",
+          { al: "-fitt", def: "1024" },
+        ),
+        F("fit-ctx", "int", "gpu", "Minimum ctx size that --fit may choose", {
+          al: "-fitc",
+          def: "4096",
+        }),
+        F("flash-attn", "select", "gpu", "Flash Attention", {
+          al: "-fa",
+          opts: ONOFFAUTO,
+          def: "auto",
+        }),
+        F("load-mode", "select", "gpu", "Model loading mode", {
+          al: "-lm",
+          def: "auto",
+          opts: [
+            ["auto", "auto — mmap unless unsupported"],
+            ["none", "none"],
+            ["mmap", "mmap"],
+            ["mlock", "mlock"],
+            ["mmap+mlock", "mmap+mlock"],
+            ["dio", "dio — DirectIO"],
+          ],
+        }),
+        F(
+          "lazy-mode",
+          "select",
+          "gpu",
+          "On-demand reading of large tensors (e.g. per-layer embeddings)",
+          {
+            al: "-lzm",
+            def: "auto",
+            opts: [
+              ["auto", "auto — tensors > 4 GiB"],
+              ["on", "on (requires mmap)"],
+              ["off", "off"],
+            ],
+          },
+        ),
+        F(
+          "device",
+          "text",
+          "gpu",
+          "Devices for offloading, comma-separated (none = no offload)",
+          { al: "-dev", ph: "CUDA0,CUDA1" },
+        ),
+        F("split-mode", "select", "gpu", "How to split the model across GPUs", {
+          al: "-sm",
+          opts: ["none", "layer", "row", "tensor"],
+          def: "layer",
+        }),
+        F(
+          "tensor-split",
+          "text",
+          "gpu",
+          "Fraction of the model per GPU, e.g. 3,1",
+          { al: "-ts" },
+        ),
+        F("main-gpu", "int", "gpu", "Main GPU index", { al: "-mg", def: "0" }),
+        F("kv-offload", "nbool", "gpu", "KV cache offloading", {
+          al: "-kvo",
+          dv: 1,
+        }),
+        F(
+          "op-offload",
+          "nbool",
+          "gpu",
+          "Offload host tensor operations to device",
+          { dv: 1 },
+        ),
+        F("repack", "nbool", "gpu", "Weight repacking", { dv: 1 }),
+        F(
+          "no-host",
+          "bool",
+          "gpu",
+          "Bypass host buffer allowing extra buffers to be used",
+        ),
+        F(
+          "override-tensor",
+          "text",
+          "gpu",
+          "Override tensor buffer type: <pattern>=<buffer type>,...",
+          { al: "-ot", ph: "exps=CPU" },
+        ),
+        F("cpu-moe", "bool", "gpu", "Keep all MoE weights on the CPU", {
+          al: "-cmoe",
+        }),
+        F(
+          "n-cpu-moe",
+          "int",
+          "gpu",
+          "Keep MoE weights of the first N layers on the CPU",
+          { al: "-ncmoe" },
+        ),
+        F(
+          "moe-cache-mib",
+          "int",
+          "gpu",
+          "GPU cache size (MiB) for MoE experts kept on the CPU",
+          { def: "0" },
+        ),
+        F(
+          "moe-cache-cpu-share",
+          "float",
+          "gpu",
+          "Share of MoE cache misses computed on the CPU (0–1)",
+          { def: "0.00", step: 0.05 },
+        ),
+        F(
+          "n-cpu-ffn",
+          "int",
+          "gpu",
+          "Keep dense FFN weights of the first N layers on the CPU",
+          { al: "-ncffn" },
+        ),
+        F(
+          "numa",
+          "select",
+          "gpu",
+          "NUMA optimizations (drop the system page cache first if switching)",
+          {
+            blank: "(disabled)",
+            opts: [
+              ["distribute", "distribute — spread over all nodes"],
+              ["isolate", "isolate — only the starting node"],
+              ["numactl", "numactl — use the numactl CPU map"],
+            ],
+          },
+        ),
+        F(
+          "rpc",
+          "text",
+          "gpu",
+          "Comma-separated list of RPC servers (host:port)",
+        ),
+
+        // ---- kv
+        F("cache-type-k", "select", "kv", "KV cache data type for K", {
+          al: "-ctk",
+          opts: KVT,
+          def: "f16",
+        }),
+        F(
+          "cache-type-v",
+          "select",
+          "kv",
+          "KV cache data type for V (quantized V requires flash attention)",
+          { al: "-ctv", opts: KVT, def: "f16" },
+        ),
+        F(
+          "spec-draft-type-k",
+          "select",
+          "kv",
+          "KV cache data type for K of the draft model",
+          { al: "-ctkd --cache-type-k-draft", opts: KVT, def: "f16" },
+        ),
+        F(
+          "spec-draft-type-v",
+          "select",
+          "kv",
+          "KV cache data type for V of the draft model",
+          { al: "-ctvd --cache-type-v-draft", opts: KVT, def: "f16" },
+        ),
+
+        // ---- cpu
+        F(
+          "threads",
+          "int",
+          "cpu",
+          "CPU threads used during generation (-1 = auto)",
+          { al: "-t", def: "-1" },
+        ),
+        F(
+          "threads-batch",
+          "int",
+          "cpu",
+          "Threads for batch and prompt processing",
+          { al: "-tb", def: "same as --threads" },
+        ),
+        F(
+          "threads-http",
+          "int",
+          "cpu",
+          "Threads used to process HTTP requests",
+          { def: "-1" },
+        ),
+        F(
+          "cpu-mask",
+          "text",
+          "cpu",
+          "CPU affinity mask (arbitrarily long hex)",
+          { al: "-C" },
+        ),
+        F("cpu-range", "text", "cpu", "Range of CPUs for affinity (lo-hi)", {
+          al: "-Cr",
+          ph: "0-7",
+        }),
+        F("cpu-strict", "select", "cpu", "Strict CPU placement", {
+          opts: BIN01,
+          def: "0",
+        }),
+        F("prio", "select", "cpu", "Process/thread priority", {
+          opts: PRIO,
+          def: "0",
+        }),
+        F("poll", "int", "cpu", "Polling level 0–100 while waiting for work", {
+          def: "50",
+        }),
+        F(
+          "cpu-mask-batch",
+          "text",
+          "cpu",
+          "CPU affinity mask for batch processing",
+          { al: "-Cb" },
+        ),
+        F("cpu-range-batch", "text", "cpu", "CPU range for batch processing", {
+          al: "-Crb",
+        }),
+        F(
+          "cpu-strict-batch",
+          "select",
+          "cpu",
+          "Strict CPU placement for batch",
+          { blank: "(same as --cpu-strict)", opts: BIN01 },
+        ),
+        F("prio-batch", "select", "cpu", "Batch thread priority", {
+          opts: PRIO_B,
+          def: "0",
+        }),
+        F("poll-batch", "select", "cpu", "Polling for batch work", {
+          blank: "(same as --poll)",
+          opts: BIN01,
+        }),
+
+        // ---- sampling
+        F("temp", "float", "sampling", "Temperature", {
+          al: "--temperature",
+          def: "0.80",
+          step: 0.05,
+        }),
+        F("top-k", "int", "sampling", "Top-k sampling (0 = disabled)", {
+          def: "40",
+        }),
+        F("top-p", "float", "sampling", "Top-p sampling (1.0 = disabled)", {
+          def: "0.95",
+          step: 0.01,
+        }),
+        F("min-p", "float", "sampling", "Min-p sampling (0.0 = disabled)", {
+          def: "0.05",
+          step: 0.01,
+        }),
+        F(
+          "top-nsigma",
+          "float",
+          "sampling",
+          "Top-n-sigma sampling (-1 = disabled)",
+          { al: "--top-n-sigma", def: "-1.00" },
+        ),
+        F(
+          "typical",
+          "float",
+          "sampling",
+          "Locally typical sampling p (1.0 = disabled)",
+          { al: "--typical-p", def: "1.00", step: 0.01 },
+        ),
+        F(
+          "xtc-probability",
+          "float",
+          "sampling",
+          "XTC probability (0 = disabled)",
+          { def: "0.00", step: 0.05 },
+        ),
+        F("xtc-threshold", "float", "sampling", "XTC threshold", {
+          def: "0.10",
+          step: 0.05,
+        }),
+        F(
+          "dynatemp-range",
+          "float",
+          "sampling",
+          "Dynamic temperature range (0 = disabled)",
+          { def: "0.00", step: 0.05 },
+        ),
+        F("dynatemp-exp", "float", "sampling", "Dynamic temperature exponent", {
+          def: "1.00",
+          step: 0.05,
+        }),
+        F(
+          "mirostat",
+          "select",
+          "sampling",
+          "Mirostat (ignores top-k, top-p and typical when enabled)",
+          {
+            opts: [
+              ["0", "0 — disabled"],
+              ["1", "1 — Mirostat"],
+              ["2", "2 — Mirostat 2.0"],
+            ],
+            def: "0",
+          },
+        ),
+        F("mirostat-lr", "float", "sampling", "Mirostat learning rate (eta)", {
+          def: "0.10",
+          step: 0.01,
+        }),
+        F(
+          "mirostat-ent",
+          "float",
+          "sampling",
+          "Mirostat target entropy (tau)",
+          { def: "5.00", step: 0.1 },
+        ),
+        F(
+          "adaptive-target",
+          "float",
+          "sampling",
+          "adaptive-p target probability 0–1 (negative = disabled)",
+          { def: "-1.00", step: 0.05 },
+        ),
+        F(
+          "adaptive-decay",
+          "float",
+          "sampling",
+          "adaptive-p decay rate 0–0.99",
+          { def: "0.90", step: 0.01 },
+        ),
+        F("seed", "int", "sampling", "RNG seed (-1 = random)", {
+          al: "-s",
+          def: "-1",
+        }),
+        F(
+          "samplers",
+          "chips",
+          "sampling",
+          "Samplers in order of application (add, reorder with ‹ ›, remove with ×)",
+          { opts: SAMPLERS, sep: ";", ordered: true, def: SAMPLERS.join(";") },
+        ),
+        F("sampler-seq", "text", "sampling", "Simplified sampler sequence", {
+          al: "--sampling-seq",
+          def: "edskypmxt",
+        }),
+        F(
+          "ignore-eos",
+          "bool",
+          "sampling",
+          "Ignore end-of-stream token and keep generating",
+        ),
+        F(
+          "backend-sampling",
+          "bool",
+          "sampling",
+          "Backend sampling (experimental)",
+          { al: "-bs" },
+        ),
+
+        // ---- penalty
+        F(
+          "repeat-penalty",
+          "float",
+          "penalty",
+          "Repeat penalty (1.0 = disabled)",
+          { def: "1.00", step: 0.05 },
+        ),
+        F(
+          "repeat-last-n",
+          "int",
+          "penalty",
+          "Last n tokens considered for penalties (0 = disabled)",
+          { def: "64" },
+        ),
+        F(
+          "presence-penalty",
+          "float",
+          "penalty",
+          "Presence penalty (0 = disabled)",
+          { def: "0.00", step: 0.05 },
+        ),
+        F(
+          "frequency-penalty",
+          "float",
+          "penalty",
+          "Frequency penalty (0 = disabled)",
+          { def: "0.00", step: 0.05 },
+        ),
+        F(
+          "dry-multiplier",
+          "float",
+          "penalty",
+          "DRY multiplier (0 = disabled)",
+          { def: "0.00", step: 0.05 },
+        ),
+        F("dry-base", "float", "penalty", "DRY base value", {
+          def: "1.75",
+          step: 0.05,
+        }),
+        F("dry-allowed-length", "int", "penalty", "DRY allowed length", {
+          def: "2",
+        }),
+        F(
+          "dry-penalty-last-n",
+          "int",
+          "penalty",
+          "DRY penalty for the last n tokens (0 = disable)",
+          { def: "64" },
+        ),
+        F(
+          "dry-sequence-breaker",
+          "text",
+          "penalty",
+          'DRY sequence breaker; replaces the defaults ("none" = no breakers)',
+        ),
+
+        // ---- constrain
+        F(
+          "grammar",
+          "text",
+          "constrain",
+          "BNF-like grammar to constrain generations",
+          { long: true },
+        ),
+        F("grammar-file", "path", "constrain", "File to read the grammar from"),
+        F(
+          "json-schema",
+          "text",
+          "constrain",
+          "JSON schema to constrain generations",
+          { al: "-j", long: true, json: true, ph: '{"type": "object"}' },
+        ),
+        F(
+          "json-schema-file",
+          "path",
+          "constrain",
+          "File containing a JSON schema",
+          { al: "-jf" },
+        ),
+        F("logit-bias", "text", "constrain", "Logit bias TOKEN_ID(+/-)BIAS", {
+          al: "-l",
+          ph: "15043+1",
+        }),
+        F("reverse-prompt", "text", "constrain", "Halt generation at PROMPT", {
+          al: "-r",
+        }),
+
+        // ---- chat
+        F("jinja", "nbool", "chat", "Jinja template engine for chat", {
+          dv: 1,
+        }),
+        F(
+          "chat-template",
+          "text",
+          "chat",
+          "Built-in or custom Jinja chat template (suggestions = built-ins)",
+          { sug: TEMPLATES, ph: "chatml" },
+        ),
+        F(
+          "chat-template-kwargs",
+          "text",
+          "chat",
+          "Extra JSON params for the template parser",
+          { json: true, ph: '{"enable_thinking": false}' },
+        ),
+        F("reasoning", "select", "chat", "Use reasoning / thinking in chat", {
+          al: "-rea",
+          opts: ONOFFAUTO,
+          def: "auto",
+        }),
+        F(
+          "reasoning-format",
+          "select",
+          "chat",
+          "How thoughts are extracted and returned",
+          {
+            def: "auto",
+            opts: [
+              ["auto", "auto"],
+              ["none", "none — thoughts left in content"],
+              ["deepseek", "deepseek — reasoning_content"],
+              [
+                "deepseek-legacy",
+                "deepseek-legacy — keep <think> + reasoning_content",
+              ],
+            ],
+          },
+        ),
+        F(
+          "reasoning-effort",
+          "select",
+          "chat",
+          "Reasoning effort level passed to the template",
+          {
+            opts: [
+              "default",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+            ],
+            def: "default",
+          },
+        ),
+        F(
+          "reasoning-budget",
+          "int",
+          "chat",
+          "Thinking token budget (-1 = unrestricted, 0 = end immediately)",
+          { def: "-1" },
+        ),
+        F(
+          "reasoning-budget-message",
+          "text",
+          "chat",
+          "Message injected before end-of-thinking when the budget is exhausted",
+        ),
+        F(
+          "reasoning-preserve",
+          "nbool",
+          "chat",
+          "Preserve reasoning traces in full history (template-dependent)",
+          { dv: 1 },
+        ),
+        F(
+          "skip-chat-parsing",
+          "nbool",
+          "chat",
+          "Force a pure content parser (reasoning / tool calls left in content)",
+        ),
+        F(
+          "prefill-assistant",
+          "nbool",
+          "chat",
+          "Prefill the assistant response when the last message is from the assistant",
+          { dv: 1 },
+        ),
+        F("special", "bool", "chat", "Output special tokens", { al: "-sp" }),
+        F("escape", "nbool", "chat", "Process escape sequences (\\n, \\t, …)", {
+          al: "-e",
+          dv: 1,
+        }),
+        F(
+          "spm-infill",
+          "bool",
+          "chat",
+          "Suffix/Prefix/Middle pattern for infill",
+        ),
+
+        // ---- spec
+        F(
+          "spec-type",
+          "chips",
+          "spec",
+          "Speculative decoding types (multiple allowed)",
+          { opts: SPEC_TYPES, sep: ",", def: "none" },
+        ),
+        F("spec-draft-n-max", "int", "spec", "Number of tokens to draft", {
+          def: "3",
+        }),
+        F("spec-draft-n-min", "int", "spec", "Minimum number of draft tokens", {
+          def: "0",
+        }),
+        F(
+          "spec-draft-ngl",
+          "ngl",
+          "spec",
+          "Draft model layers stored in VRAM",
+          { al: "-ngld --gpu-layers-draft --n-gpu-layers-draft", def: "auto" },
+        ),
+        F(
+          "spec-draft-hf",
+          "text",
+          "spec",
+          "Hugging Face repo for the draft model",
+          { al: "-hfd -hfrd --hf-repo-draft" },
+        ),
+        F(
+          "spec-draft-device",
+          "text",
+          "spec",
+          "Devices for the draft model (default: follows --device)",
+          { al: "-devd --device-draft" },
+        ),
+        F(
+          "spec-draft-n-ubatch",
+          "int",
+          "spec",
+          "Draft context physical batch size (0 = same as --ubatch-size)",
+          { def: "0" },
+        ),
+        F(
+          "spec-draft-p-split",
+          "float",
+          "spec",
+          "Speculative decoding split probability",
+          { al: "--draft-p-split", def: "0.10", step: 0.05 },
+        ),
+        F(
+          "spec-draft-p-min",
+          "float",
+          "spec",
+          "Minimum speculative decoding probability (greedy)",
+          { al: "--draft-p-min", def: "0.00", step: 0.05 },
+        ),
+        F("spec-draft-sampling", "select", "spec", "How the draft is sampled", {
+          opts: ["greedy", "probabilistic"],
+          def: "greedy",
+        }),
+        F(
+          "spec-draft-backend-sampling",
+          "nbool",
+          "spec",
+          "Offload draft sampling to the backend",
+          { dv: 1 },
+        ),
+        F(
+          "spec-default",
+          "bool",
+          "spec",
+          "Enable the default speculative decoding config",
+        ),
+        F(
+          "lookup-cache-static",
+          "path",
+          "spec",
+          "Static lookup cache for lookup decoding",
+          { al: "-lcs" },
+        ),
+        F(
+          "lookup-cache-dynamic",
+          "path",
+          "spec",
+          "Dynamic lookup cache for lookup decoding",
+          { al: "-lcd" },
+        ),
+
+        // ---- specadv
+        F(
+          "spec-draft-threads",
+          "int",
+          "specadv",
+          "Draft model generation threads",
+          { al: "-td --threads-draft", def: "same as --threads" },
+        ),
+        F(
+          "spec-draft-threads-batch",
+          "int",
+          "specadv",
+          "Draft model batch threads",
+          { al: "-tbd --threads-batch-draft" },
+        ),
+        F(
+          "spec-draft-cpu-mask",
+          "text",
+          "specadv",
+          "Draft model CPU affinity mask",
+          { al: "-Cd --cpu-mask-draft" },
+        ),
+        F("spec-draft-cpu-range", "text", "specadv", "Draft model CPU range", {
+          al: "-Crd --cpu-range-draft",
+        }),
+        F(
+          "spec-draft-cpu-strict",
+          "select",
+          "specadv",
+          "Strict CPU placement for the draft model",
+          {
+            al: "--cpu-strict-draft",
+            blank: "(same as --cpu-strict)",
+            opts: BIN01,
+          },
+        ),
+        F("spec-draft-prio", "select", "specadv", "Draft thread priority", {
+          al: "--prio-draft",
+          opts: PRIO_B,
+          def: "0",
+        }),
+        F("spec-draft-poll", "select", "specadv", "Polling for draft work", {
+          al: "--poll-draft",
+          blank: "(same as --poll)",
+          opts: BIN01,
+        }),
+        F(
+          "spec-draft-cpu-mask-batch",
+          "text",
+          "specadv",
+          "Draft model batch CPU mask",
+          { al: "-Cbd --cpu-mask-batch-draft" },
+        ),
+        F(
+          "spec-draft-cpu-strict-batch",
+          "select",
+          "specadv",
+          "Strict batch CPU placement for the draft",
+          {
+            al: "--cpu-strict-batch-draft",
+            blank: "(same as draft)",
+            opts: BIN01,
+          },
+        ),
+        F(
+          "spec-draft-prio-batch",
+          "select",
+          "specadv",
+          "Draft batch thread priority",
+          { al: "--prio-batch-draft", opts: PRIO_B, def: "0" },
+        ),
+        F(
+          "spec-draft-poll-batch",
+          "select",
+          "specadv",
+          "Polling for draft batch work",
+          { al: "--poll-batch-draft", blank: "(same as draft)", opts: BIN01 },
+        ),
+        F(
+          "spec-draft-override-tensor",
+          "text",
+          "specadv",
+          "Override tensor buffer type for the draft model",
+          { al: "-otd --override-tensor-draft" },
+        ),
+        F(
+          "spec-draft-cpu-moe",
+          "bool",
+          "specadv",
+          "Keep all draft MoE weights on the CPU",
+          { al: "-cmoed --cpu-moe-draft" },
+        ),
+        F(
+          "spec-draft-n-cpu-moe",
+          "int",
+          "specadv",
+          "Keep draft MoE weights of the first N layers on the CPU",
+          { al: "--spec-draft-ncmoe -ncmoed --n-cpu-moe-draft" },
+        ),
+        ...[
+          ["mod-n-min", "48", "ngram-mod: minimum ngram tokens"],
+          ["mod-n-max", "64", "ngram-mod: maximum ngram tokens"],
+          ["mod-n-match", "24", "ngram-mod: lookup length"],
+          ["simple-size-n", "12", "ngram-simple: lookup n-gram length"],
+          ["simple-size-m", "48", "ngram-simple: draft m-gram length"],
+          ["simple-min-hits", "1", "ngram-simple: minimum hits"],
+          ["map-k-size-n", "12", "ngram-map-k: lookup n-gram length"],
+          ["map-k-size-m", "48", "ngram-map-k: draft m-gram length"],
+          ["map-k-min-hits", "1", "ngram-map-k: minimum hits"],
+          ["map-k4v-size-n", "12", "ngram-map-k4v: lookup n-gram length"],
+          ["map-k4v-size-m", "48", "ngram-map-k4v: draft m-gram length"],
+          ["map-k4v-min-hits", "1", "ngram-map-k4v: minimum hits"],
+        ].map(([k, def, desc]) =>
+          F("spec-ngram-" + k, "int", "specadv", desc, { def }),
+        ),
+        F(
+          "spec-synth-len",
+          "float",
+          "specadv",
+          "Target mean synthetic acceptance length (benchmarking only)",
+        ),
+        F(
+          "spec-synth-rates",
+          "text",
+          "specadv",
+          "Per-position synthetic acceptance probabilities P0,P1,… (benchmarking only)",
+        ),
+
+        // ---- mm
+        F("mmproj-url", "text", "mm", "URL to a multimodal projector file", {
+          al: "-mmu",
+        }),
+        F(
+          "mmproj-auto",
+          "nbool",
+          "mm",
+          "Use the multimodal projector if available (useful with -hf)",
+          { dv: 1 },
+        ),
+        F(
+          "mmproj-offload",
+          "nbool",
+          "mm",
+          "GPU offloading for the multimodal projector",
+          { dv: 1 },
+        ),
+        F(
+          "mmproj-device",
+          "text",
+          "mm",
+          "Device for the multimodal projector (default: follows --device)",
+          { al: "-mmdev" },
+        ),
+        F(
+          "image-min-tokens",
+          "int",
+          "mm",
+          "Minimum tokens per image (dynamic-resolution vision models)",
+          { def: "read from model" },
+        ),
+        F(
+          "image-max-tokens",
+          "int",
+          "mm",
+          "Maximum tokens per image (dynamic-resolution vision models)",
+          { def: "read from model" },
+        ),
+        F(
+          "mtmd-batch-max-tokens",
+          "int",
+          "mm",
+          "Maximum image tokens per batch when encoding images",
+          { def: "1024" },
+        ),
+        F("video-fps", "float", "mm", "Target video frame rate", {
+          def: "4.0",
+          step: 0.5,
+        }),
+        F(
+          "video-timestamp-interval",
+          "int",
+          "mm",
+          "Milliseconds between text timestamps in video",
+          { def: "5000" },
+        ),
+        F(
+          "video-ffmpeg-dir",
+          "path",
+          "mm",
+          "Directory containing ffmpeg and ffprobe (default: PATH)",
+        ),
+        F(
+          "media-path",
+          "path",
+          "mm",
+          "Directory for local media files (file:// URLs)",
+        ),
+        F(
+          "media-allow-private-urls",
+          "bool",
+          "mm",
+          "Allow media URLs pointing to local/private addresses",
+        ),
+        F(
+          "tts-lang",
+          "text",
+          "mm",
+          "Language (ISO 639-1) for audio generation",
+        ),
+        F(
+          "tts-voice",
+          "text",
+          "mm",
+          "Voice for audio generation (model-dependent)",
+        ),
+
+        // ---- server
+        F(
+          "host",
+          "text",
+          "server",
+          "Listen addresses, comma-separated, or UNIX socket paths",
+          { def: "127.0.0.1", router: ROUTER_CTL },
+        ),
+        F("port", "int", "server", "Port to listen on", {
+          def: "9931",
+          router: ROUTER_CTL,
+        }),
+        F(
+          "reuse-port",
+          "bool",
+          "server",
+          "Allow multiple sockets to bind to the same port",
+        ),
+        F("path", "path", "server", "Path to serve static files from"),
+        F(
+          "api-prefix",
+          "text",
+          "server",
+          "Prefix path the server serves from (no trailing slash)",
+        ),
+        F("timeout", "int", "server", "Server read/write timeout in seconds", {
+          al: "-to",
+          def: "3600",
+        }),
+        F(
+          "sse-ping-interval",
+          "int",
+          "server",
+          "SSE ping interval in seconds (-1 = disabled)",
+          { def: "30" },
+        ),
+        F(
+          "sleep-idle-seconds",
+          "int",
+          "server",
+          "Seconds of idleness before the server sleeps (-1 = disabled)",
+          { def: "-1", step: 60 },
+        ),
+        F(
+          "metrics",
+          "bool",
+          "server",
+          "Prometheus-compatible metrics endpoint",
+        ),
+        F(
+          "props",
+          "bool",
+          "server",
+          "Allow changing global properties via POST /props",
+        ),
+        F("slots", "nbool", "server", "Slots monitoring endpoint", { dv: 1 }),
+        F("slot-save-path", "path", "server", "Path to save slot KV cache"),
+        F(
+          "embedding",
+          "bool",
+          "server",
+          "Restrict to the embedding use case (dedicated embedding models)",
+          { al: "--embeddings" },
+        ),
+        F("rerank", "bool", "server", "Enable the reranking endpoint", {
+          al: "--reranking",
+        }),
+        F("pooling", "select", "server", "Pooling type for embeddings", {
+          blank: "(model default)",
+          opts: ["none", "mean", "cls", "last", "rank"],
+        }),
+        F(
+          "embd-normalize",
+          "int",
+          "server",
+          "Embedding normalisation (-1 none, 0 max abs, 1 taxicab, 2 euclidean, >2 p-norm)",
+          { def: "2" },
+        ),
+        F("warmup", "nbool", "server", "Warmup with an empty run", { dv: 1 }),
+        F("perf", "nbool", "server", "Internal libllama performance timings"),
+        F(
+          "log-prompts-dir",
+          "path",
+          "server",
+          "Log prompts to this directory (debugging)",
+        ),
+
+        // ---- net
+        F("api-key", "text", "net", "API key(s), comma-separated", {
+          router: ROUTER_CTL,
+        }),
+        F(
+          "api-key-file",
+          "path",
+          "net",
+          "File containing API keys, one per line",
+        ),
+        F("ssl-key-file", "path", "net", "PEM-encoded SSL private key"),
+        F("ssl-cert-file", "path", "net", "PEM-encoded SSL certificate"),
+        F(
+          "cors-origins",
+          "text",
+          "net",
+          'Allowed CORS origins, comma-separated ("localhost" = same-origin only)',
+          { def: "*" },
+        ),
+        F("cors-methods", "text", "net", "Allowed CORS methods", {
+          def: "GET, POST, DELETE, OPTIONS",
+        }),
+        F("cors-headers", "text", "net", "Allowed CORS headers", { def: "*" }),
+        F("cors-credentials", "nbool", "net", "Allow credentials for CORS", {
+          dv: 1,
+        }),
+        F(
+          "connect",
+          "bool",
+          "net",
+          "(experimental) Open a peer-to-peer tunnel via llama-connect",
+        ),
+        F("connect-code", "text", "net", "40-character code for --connect"),
+
+        // ---- tools
+        F("ui", "nbool", "tools", "Llama Chat, the built-in chat app", {
+          al: "--webui",
+          dv: 1,
+        }),
+        F("ui-config", "text", "tools", "JSON with default UI settings", {
+          al: "--webui-config",
+          json: true,
+          long: true,
+        }),
+        F(
+          "ui-config-file",
+          "path",
+          "tools",
+          "JSON file with default UI settings",
+          { al: "--webui-config-file" },
+        ),
+        F(
+          "ui-mcp-proxy",
+          "nbool",
+          "tools",
+          "Experimental MCP CORS proxy for Llama Chat",
+          { al: "--webui-mcp-proxy" },
+        ),
+        F(
+          "ui-mcp-proxy-allow-private-urls",
+          "bool",
+          "tools",
+          "Allow the MCP proxy to reach local/private addresses",
+        ),
+        F(
+          "tools",
+          "chips",
+          "tools",
+          "Built-in tools for agents (experimental — untrusted environments: no)",
+          { opts: TOOLS, sep: "," },
+        ),
+        F("tools-runtime", "text", "tools", "Run tools in a separate runtime", {
+          ph: "docker:<image> | ssh:<target>",
+        }),
+        F(
+          "allow-unauthenticated-tools",
+          "bool",
+          "tools",
+          "Allow tools/MCP on a non-loopback address without an API key",
+        ),
+        F(
+          "mcp-servers-config",
+          "path",
+          "tools",
+          "JSON file with MCP server definitions (Cursor format)",
+        ),
+        F(
+          "mcp-servers-json",
+          "text",
+          "tools",
+          "Inline JSON with MCP server definitions",
+          { json: true, long: true },
+        ),
+        F(
+          "agent",
+          "nbool",
+          "tools",
+          "Enable CORS proxy and all built-in tools",
+          { al: "-ag" },
+        ),
+
+        // ---- lora
+        F("lora", "path", "lora", "LoRA adapter path(s), comma-separated"),
+        F(
+          "lora-scaled",
+          "text",
+          "lora",
+          "LoRA adapters with scaling FNAME:SCALE,…",
+        ),
+        F(
+          "lora-init-without-apply",
+          "bool",
+          "lora",
+          "Load LoRA adapters without applying them",
+        ),
+        F(
+          "control-vector",
+          "path",
+          "lora",
+          "Control vector file(s), comma-separated",
+        ),
+        F(
+          "control-vector-scaled",
+          "text",
+          "lora",
+          "Control vectors with scaling FNAME:SCALE,…",
+        ),
+        F(
+          "control-vector-layer-range",
+          "pair",
+          "lora",
+          "Layer range START END for control vectors (inclusive)",
+        ),
+        F(
+          "override-kv",
+          "text",
+          "lora",
+          "Override model metadata KEY=TYPE:VALUE,…",
+          { ph: "tokenizer.ggml.add_bos_token=bool:false" },
+        ),
+        F(
+          "check-tensors",
+          "bool",
+          "lora",
+          "Check model tensor data for invalid values",
+        ),
+
+        // ---- rope
+        F("rope-scaling", "select", "rope", "RoPE frequency scaling method", {
+          blank: "(model default)",
+          opts: ["none", "linear", "yarn"],
+        }),
+        F(
+          "rope-scale",
+          "float",
+          "rope",
+          "RoPE context scaling factor (expands context by N)",
+        ),
+        F(
+          "rope-freq-base",
+          "float",
+          "rope",
+          "RoPE base frequency (NTK-aware)",
+          { def: "from model" },
+        ),
+        F(
+          "rope-freq-scale",
+          "float",
+          "rope",
+          "RoPE frequency scaling factor (expands context by 1/N)",
+        ),
+        F(
+          "yarn-orig-ctx",
+          "int",
+          "rope",
+          "YaRN original context size (0 = training context)",
+          { def: "0" },
+        ),
+        F(
+          "yarn-ext-factor",
+          "float",
+          "rope",
+          "YaRN extrapolation mix factor (0 = full interpolation)",
+          { def: "-1.00" },
+        ),
+        F(
+          "yarn-attn-factor",
+          "float",
+          "rope",
+          "YaRN attention magnitude scale",
+          { def: "-1.00" },
+        ),
+        F(
+          "yarn-beta-slow",
+          "float",
+          "rope",
+          "YaRN high correction dim / alpha",
+          { def: "-1.00" },
+        ),
+        F("yarn-beta-fast", "float", "rope", "YaRN low correction dim / beta", {
+          def: "-1.00",
+        }),
+
+        // ---- log
+        F("log-disable", "bool", "log", "Disable logging"),
+        F("log-file", "path", "log", "Log to file"),
+        F(
+          "log-jsonl",
+          "nbool",
+          "log",
+          "Log as JSONL to stdout (disables colours)",
+        ),
+        F("log-colors", "select", "log", "Coloured logging", {
+          opts: ONOFFAUTO,
+          def: "auto",
+        }),
+        F("verbose", "bool", "log", "Log everything (verbosity = infinity)", {
+          al: "-v --log-verbose",
+        }),
+        F("verbosity", "select", "log", "Verbosity threshold", {
+          al: "-lv --log-verbosity",
+          def: "3",
+          opts: [
+            ["0", "0 — generic"],
+            ["1", "1 — error"],
+            ["2", "2 — warning"],
+            ["3", "3 — info"],
+            ["4", "4 — trace"],
+            ["5", "5 — debug"],
+          ],
+        }),
+        F("log-prefix", "nbool", "log", "Prefix in log messages"),
+        F("log-timestamps", "nbool", "log", "Timestamps in log messages"),
+        F(
+          "offline",
+          "bool",
+          "log",
+          "Offline mode: force cache, no network access",
+        ),
+
+        // ---- router / preset-only
+        F(
+          "load-on-startup",
+          "pbool",
+          "router",
+          "Load this model automatically when the router starts",
+          { preset: true },
+        ),
+        F(
+          "stop-timeout",
+          "int",
+          "router",
+          "Seconds to wait after unload before forcing termination",
+          { preset: true, def: "10" },
+        ),
+        F(
+          "dedup-cache-models",
+          "pbool",
+          "router",
+          "Hide the cached duplicate when hf-repo points to an already-downloaded model (usually set in [*])",
+          { preset: true },
+        ),
+        F(
+          "models-dir",
+          "path",
+          "router",
+          "Directory containing models for the router",
+          { router: ROUTER_LVL },
+        ),
+        F(
+          "models-preset",
+          "path",
+          "router",
+          "INI file with model presets for the router",
+          { router: ROUTER_LVL },
+        ),
+        F(
+          "models-max",
+          "int",
+          "router",
+          "Max models loaded simultaneously (0 = unlimited)",
+          { def: "4", router: ROUTER_LVL },
+        ),
+        F(
+          "models-memory-margin",
+          "int",
+          "router",
+          "MiB to keep free per device; unload LRU models until a new one fits",
+          { def: "0", router: ROUTER_LVL },
+        ),
+        F(
+          "models-autoload",
+          "nbool",
+          "router",
+          "Automatically load models on request",
+          { dv: 1, router: ROUTER_LVL },
+        ),
+      ];
+
+      /* =====================================================================
+   Lookup tables & helpers
+   ===================================================================== */
+      const MAP = Object.fromEntries(SCHEMA.map((d) => [d.key, d]));
+      const ALIAS = {};
+      for (const d of SCHEMA)
+        for (const a of (d.al || "").split(/\s+/).filter(Boolean))
+          ALIAS[a.replace(/^-+/, "")] = d.key;
+      const NEG_ALIAS = {
+        "no-mmproj": "mmproj-auto",
+        nkvo: "kv-offload",
+        nr: "repack",
+        nocb: "cont-batching",
+        "no-kvu": "kv-unified",
+        "no-ag": "agent",
+        "no-webui": "ui",
+        "no-webui-mcp-proxy": "ui-mcp-proxy",
+      };
+      const ENV = {
+        LLAMA_ARG_BATCH: "batch-size",
+        LLAMA_ARG_UBATCH: "ubatch-size",
+        LLAMA_ARG_N_PARALLEL: "parallel",
+        LLAMA_ARG_TEMPERATURE: "temp",
+        LLAMA_ARG_THINK: "reasoning-format",
+        LLAMA_ARG_THINK_BUDGET: "reasoning-budget",
+        LLAMA_ARG_THINK_BUDGET_MESSAGE: "reasoning-budget-message",
+        LLAMA_ARG_SPEC_DRAFT_MODEL: "model-draft",
+        LLAMA_ARG_N_GPU_LAYERS_DRAFT: "spec-draft-ngl",
+        LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K: "spec-draft-type-k",
+        LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V: "spec-draft-type-v",
+        LLAMA_ARG_ENDPOINT_METRICS: "metrics",
+        LLAMA_ARG_ENDPOINT_PROPS: "props",
+        LLAMA_ARG_ENDPOINT_SLOTS: "slots",
+        LLAMA_ARG_EMBEDDINGS: "embedding",
+        LLAMA_ARG_RERANKING: "rerank",
+        LLAMA_ARG_ROPE_SCALING_TYPE: "rope-scaling",
+        LLAMA_ARG_STATIC_PATH: "path",
+        LLAMA_API_KEY: "api-key",
+        HF_TOKEN: "hf-token",
+        LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT: "checkpoint-min-step",
+        MTMD_BACKEND_DEVICE: "mmproj-device",
+        LLAMA_ARG_SPEC_DRAFT_HF_REPO: "spec-draft-hf",
+        LLAMA_ARG_LOG_VERBOSITY: "verbosity",
+        LLAMA_ARG_UI: "ui",
+        LLAMA_ARG_UI_CONFIG: "ui-config",
+      };
+
+      const isBool = (d) =>
+        !!d && (d.type === "bool" || d.type === "nbool" || d.type === "pbool");
+      const truthy = (v) => /^(1|true|on|enabled|yes)$/i.test(String(v).trim());
+      const clone = (o) => JSON.parse(JSON.stringify(o));
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+
+      function h(tag, attrs = {}, ...kids) {
+        const el = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs || {})) {
+          if (v == null || v === false) continue;
+          if (k.startsWith("on") && typeof v === "function")
+            el.addEventListener(k.slice(2), v);
+          else if (k === "class") el.className = v;
+          else el.setAttribute(k, v === true ? "" : v);
+        }
+        for (const c of kids.flat())
+          if (c != null)
+            el.append(
+              c instanceof Node ? c : document.createTextNode(String(c)),
+            );
+        return el;
+      }
+      function sheet(css) {
+        const s = new CSSStyleSheet();
+        s.replaceSync(css);
+        return s;
+      }
+
+      function same(d, a, b) {
+        if (isBool(d)) return !!a === !!b;
+        const sa = String(a ?? "").trim(),
+          sb = String(b ?? "").trim();
+        if (d && (d.type === "int" || d.type === "float")) {
+          const na = Number(sa),
+            nb = Number(sb);
+          if (sa !== "" && sb !== "" && isFinite(na) && isFinite(nb))
+            return na === nb;
+        }
+        if (
+          d &&
+          (d.type === "select" || d.type === "ngl" || d.type === "chips")
+        )
+          return sa.toLowerCase() === sb.toLowerCase();
+        return sa === sb;
+      }
+      const isEmpty = (d, v) => !isBool(d) && String(v ?? "").trim() === "";
+      function isValid(d, v) {
+        const s = String(v ?? "").trim();
+        if (!s) return true;
+        if (d.type === "int") return /^[+-]?\d+$/.test(s);
+        if (d.type === "float")
+          return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s);
+        if (d.type === "ngl") return /^(auto|all|\d+)$/i.test(s);
+        if (d.type === "pair") return /^-?\d+\s+-?\d+$/.test(s);
+        if (d.json) {
+          try {
+            JSON.parse(s);
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        return true;
+      }
+      const iniVal = (d, v) =>
+        isBool(d) ? (v ? "true" : "false") : String(v ?? "").trim();
+      function defaultValue(d) {
+        if (isBool(d)) return !!d.dv;
+        if (d.type === "select") {
+          const vals = d.opts.map((o) => (Array.isArray(o) ? o[0] : o));
+          if (d.def != null && vals.includes(d.def)) return d.def;
+          return d.blank != null ? "" : vals[0];
+        }
+        if (d.type === "ngl") return "auto";
+        return "";
+      }
+
+      function resolveKey(k) {
+        k = String(k).trim().replace(/^-+/, "");
+        if (MAP[k]) return { key: k, neg: false };
+        if (ALIAS[k]) return { key: ALIAS[k], neg: false };
+        if (NEG_ALIAS[k]) return { key: NEG_ALIAS[k], neg: true };
+        if (ENV[k]) return { key: ENV[k], neg: false };
+        if (/^LLAMA_ARG_/.test(k)) {
+          const g = k.slice(10).toLowerCase().replace(/_/g, "-");
+          if (MAP[g]) return { key: g, neg: false };
+        }
+        if (k.startsWith("no-")) {
+          const r = resolveKey(k.slice(3));
+          if (r && MAP[r.key].type === "nbool")
+            return { key: r.key, neg: !r.neg };
+        }
+        return null;
+      }
+
+      /* =====================================================================
+   INI parsing
+   ===================================================================== */
+      function parseIni(text) {
+        const secs = [];
+        let cur = { name: "", entries: [] };
+        secs.push(cur);
+        for (const raw of String(text || "").split(/\r?\n/)) {
+          const line = raw.trim();
+          if (!line || line[0] === ";" || line[0] === "#") continue;
+          const m = line.match(/^\[(.+)\]$/);
+          if (m) {
+            cur = { name: m[1].trim(), entries: [] };
+            secs.push(cur);
+            continue;
+          }
+          const i = line.indexOf("=");
+          if (i < 0) cur.entries.push([line, "true"]);
+          else
+            cur.entries.push([
+              line.slice(0, i).trim(),
+              line.slice(i + 1).trim(),
+            ]);
+        }
+        return secs.filter((s) => s.entries.length || s.name);
+      }
+      function toValues(entries) {
+        const values = {},
+          extras = [];
+        let version = null;
+        for (let [k, v] of entries) {
+          k = k.replace(/^-+/, "");
+          if (k === "version") {
+            version = v;
+            continue;
+          }
+          const r = resolveKey(k);
+          if (!r) {
+            extras.push([k, v]);
+            continue;
+          }
+          const d = MAP[r.key];
+          let val;
+          if (isBool(d)) {
+            val = v === "" ? true : truthy(v);
+            if (r.neg) val = !val;
+          } else if (d.type === "select" || d.type === "ngl")
+            val = v.toLowerCase();
+          else val = v;
+          values[r.key] = val;
+        }
+        return { values, extras, version };
+      }
+      const parseExtras = (t) =>
+        parseIni(t)
+          .flatMap((s) => s.entries)
+          .filter(([k]) => k);
+
+      /* =====================================================================
+   Storage (cookie first, localStorage fallback)
+   ===================================================================== */
+      const SETTINGS_KEY = "lcpp_preset_globals";
+      const Store = {
+        readCookie(name) {
+          for (const part of document.cookie.split(";")) {
+            const i = part.indexOf("=");
+            if (i > 0 && part.slice(0, i).trim() === name) {
+              try {
+                return decodeURIComponent(part.slice(i + 1));
+              } catch {
+                return null;
+              }
+            }
+          }
+          return null;
+        },
+        get(name) {
+          const c = this.readCookie(name);
+          if (c != null) return c;
+          try {
+            return localStorage.getItem(name);
+          } catch {
+            return null;
+          }
+        },
+        set(name, val) {
+          const enc = encodeURIComponent(val);
+          let cookie = false,
+            local = false;
+          if (enc.length <= 3900) {
+            document.cookie = `${name}=${enc}; max-age=31536000; path=/; SameSite=Lax`;
+            cookie = this.readCookie(name) === val;
+          } else {
+            document.cookie = `${name}=; max-age=0; path=/`;
+          }
+          try {
+            localStorage.setItem(name, val);
+            local = true;
+          } catch {}
+          return { cookie, local, size: enc.length };
+        },
+        del(name) {
+          document.cookie = `${name}=; max-age=0; path=/`;
+          try {
+            localStorage.removeItem(name);
+          } catch {}
+        },
+      };
+
+      const DEF_G = toValues(
+        parseIni(GLOBAL_INI).find((s) => s.name === "*").entries,
+      );
+      const DEFAULT_SETTINGS = {
+        version: DEF_G.version || "1",
+        globals: DEF_G.values,
+      };
+      const FILLERS = parseIni(FILLER_INI).map((s) => ({
+        name: s.name,
+        values: toValues(s.entries).values,
+      }));
+
+      function loadSettings() {
+        const raw = Store.get(SETTINGS_KEY);
+        if (raw) {
+          try {
+            const o = JSON.parse(raw);
+            if (o && typeof o.globals === "object" && o.globals)
+              return { version: String(o.version ?? "1"), globals: o.globals };
+          } catch {}
+        }
+        return clone(DEFAULT_SETTINGS);
+      }
+      const saveSettings = (s) => Store.set(SETTINGS_KEY, JSON.stringify(s));
+      let SETTINGS = loadSettings();
+
+      function loadCliPrefs() {
+        try {
+          return JSON.parse(Store.get("lcpp_cli") || "{}") || {};
+        } catch {
+          return {};
+        }
+      }
+      const saveCliPrefs = (p) => Store.set("lcpp_cli", JSON.stringify(p));
+      const guessShell = (model) =>
+        /^[A-Za-z]:\\/.test(model || "") ||
+        /Win/i.test(navigator.platform || "")
+          ? "pwsh"
+          : "bash";
+
+      /* Theme */
+      const currentTheme = () => document.documentElement.dataset.theme;
+      function setTheme(t) {
+        document.documentElement.dataset.theme = t;
+        Store.set("lcpp_theme", t);
+        document.dispatchEvent(new CustomEvent("lcpp:theme"));
+      }
+      document.documentElement.dataset.theme =
+        Store.get("lcpp_theme") ||
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+
+      /* =====================================================================
+   Output generation
+   ===================================================================== */
+      function modelSpecific(cur, globals) {
+        const out = [];
+        for (const d of SCHEMA) {
+          const k = d.key;
+          if (!(k in cur) || isEmpty(d, cur[k])) continue;
+          if (k in globals && same(d, cur[k], globals[k])) continue;
+          out.push([d, cur[k]]);
+        }
+        return out;
+      }
+      function buildIni(name, specific, extras) {
+        const L = [`[${name}]`];
+        if (!specific.length && !extras.length)
+          L.push("; nothing model-specific: every value is inherited from [*]");
+        for (const [d, v] of specific) L.push(`${d.key} = ${iniVal(d, v)}`);
+        for (const [k, v] of extras) L.push(`${k} = ${v}`);
+        return L.join("\n");
+      }
+      function buildGlobal(version, globals, cur, name) {
+        const L = [`version = ${version}`, "", "[*]"],
+          over = [];
+        const keys = [
+          ...SCHEMA.filter((d) => d.key in globals).map((d) => d.key),
+          ...Object.keys(globals).filter((k) => !MAP[k]),
+        ];
+        let kept = 0;
+        for (const k of keys) {
+          const d = MAP[k],
+            gv = globals[k];
+          const line = `${k} = ${d ? iniVal(d, gv) : gv}`;
+          const overridden =
+            k in cur &&
+            (d ? !same(d, cur[k], gv) : String(cur[k]) !== String(gv));
+          if (overridden) over.push(line);
+          else {
+            L.push(line);
+            kept++;
+          }
+        }
+        if (!keys.length)
+          L.push("; (no global settings: configure them on the Settings page)");
+        if (over.length)
+          L.push(
+            "",
+            `; overridden in [${name}] (kept here for reference):`,
+            ...over.map((l) => "; " + l),
+          );
+        return { text: L.join("\n"), kept, over: over.length };
+      }
+      const DEFAULT_REASONING_BUDGET_MSG =
+        "\n\n[REASONING TOKEN BUDGET LIMIT EXCEEDED] Considering the limited time by the user, I have to give the solution based on the thinking directly now. ";
+
+      const PRESET_CLI_FLAGS = [
+        ["host", "127.0.0.1"],
+        ["port", "8081"],
+        ["models-preset", "/locations/of/presets.ini"],
+        ["models-max", "1"],
+        ["timeout", "600"],
+      ];
+
+      function cliLines(cur, extras, { usePresets = false } = {}) {
+        const L = [];
+        const raw = (k, v) => {
+          const s = String(v).trim();
+          if (/^true$/i.test(s)) L.push(["--" + k]);
+          else if (/^false$/i.test(s)) L.push(["--no-" + k]);
+          else L.push(["--" + k, s]);
+        };
+        for (const d of SCHEMA) {
+          const k = d.key;
+          if (!(k in cur) || d.preset) continue;
+          const v = cur[k];
+          if (d.type === "bool") {
+            if (v) L.push(["--" + k]);
+          } else if (d.type === "nbool") L.push([v ? "--" + k : "--no-" + k]);
+          else if (isEmpty(d, v)) continue;
+          else if (d.type === "pair")
+            L.push(["--" + k, ...String(v).trim().split(/\s+/)]);
+          else L.push(["--" + k, String(v).trim()]);
+        }
+        for (const k of Object.keys(cur)) if (!MAP[k]) raw(k, cur[k]);
+        for (const [k, v] of extras) {
+          const kk = k.replace(/^-+/, "");
+          if (!(MAP[kk] && MAP[kk].preset)) raw(kk, v);
+        }
+        if (usePresets) {
+          const presetKeys = new Set(PRESET_CLI_FLAGS.map(([k]) => "--" + k));
+          for (let i = L.length - 1; i >= 0; i--) {
+            if (presetKeys.has(L[i][0])) L.splice(i, 1);
+          }
+          for (const [k, v] of PRESET_CLI_FLAGS) L.push(["--" + k, v]);
+        }
+        if (!L.some((t) => t[0] === "--reasoning-budget-message")) {
+          L.push(["--reasoning-budget-message", DEFAULT_REASONING_BUDGET_MSG]);
+        }
+        return L;
+      }
+      function q(s, shell) {
+        s = String(s);
+        const hasCtrl = /[\x00-\x1f\x7f]/.test(s);
+        if (shell === "bash") {
+          if (s === "") return "''";
+          if (hasCtrl) {
+            return (
+              "$'" +
+              s
+                .replace(/\\/g, "\\\\")
+                .replace(/'/g, "\\'")
+                .replace(/\n/g, "\\n")
+                .replace(/\r/g, "\\r")
+                .replace(/\t/g, "\\t")
+                .replace(
+                  /[\x00-\x1f\x7f]/g,
+                  (c) => "\\x" + c.charCodeAt(0).toString(16).padStart(2, "0"),
+                ) +
+              "'"
+            );
+          }
+          return /^[\w@%+=:,.\/-]+$/.test(s)
+            ? s
+            : "'" + s.replace(/'/g, "'\\''") + "'";
+        }
+        if (s === "") return "''";
+        if (hasCtrl) {
+          return (
+            '"' +
+            s
+              .replace(/`/g, "``")
+              .replace(/"/g, '`"')
+              .replace(/\$/g, "`$")
+              .replace(/\n/g, "`n")
+              .replace(/\r/g, "`r")
+              .replace(/\t/g, "`t") +
+            '"'
+          );
+        }
+        return /^[\w+=:.\/\\-]+$/.test(s)
+          ? s
+          : "'" + s.replace(/'/g, "''") + "'";
+      }
+      function formatCli(lines, { shell, bin, multi }) {
+        const qb = q(bin || "llama-server", shell);
+        const head = shell === "pwsh" && /^['"]/.test(qb) ? "& " + qb : qb;
+        const parts = [
+          head,
+          ...lines.map((t) => t.map((x) => q(x, shell)).join(" ")),
+        ];
+        if (!multi) return parts.join(" ");
+        const cont = shell === "bash" ? " \\" : " `";
+        return parts.join(cont + "\n  ");
+      }
+      function computeWarnings(cur, specific, extras) {
+        const w = [];
+        const has = (k) => k in cur && !isEmpty(MAP[k], cur[k]);
+        if (!["model", "hf-repo", "model-url", "docker-repo"].some(has))
+          w.push([
+            "info",
+            "No model source (model / hf-repo / model-url / docker-repo) is set. The preset name must then match a model the router already knows (cache or --models-dir).",
+          ]);
+        for (const [d] of specific)
+          if (d.router) w.push(["warn", `${d.key}: ${d.router}`]);
+        const st = String(cur["spec-type"] || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const needs = st.filter((t) =>
+          [
+            "draft-simple",
+            "draft-eagle3",
+            "draft-dflash",
+            "draft-dspark",
+            "draft-dflash2",
+            "draft-lilicorr",
+          ].includes(t),
+        );
+        if (needs.length && !has("model-draft") && !has("spec-draft-hf"))
+          w.push([
+            "warn",
+            `spec-type ${needs.join(", ")} usually requires a draft model (model-draft or spec-draft-hf).`,
+          ]);
+        if (st.includes("none") && st.length > 1)
+          w.push(["warn", 'spec-type combines "none" with other types.']);
+        if (
+          has("image-min-tokens") &&
+          has("image-max-tokens") &&
+          +cur["image-min-tokens"] > +cur["image-max-tokens"]
+        )
+          w.push(["warn", "image-min-tokens is larger than image-max-tokens."]);
+        if (
+          (has("image-min-tokens") || has("image-max-tokens")) &&
+          !has("mmproj") &&
+          !has("mmproj-url") &&
+          !has("hf-repo")
+        )
+          w.push([
+            "info",
+            "Image token limits are set but no mmproj is configured.",
+          ]);
+        if (
+          has("ubatch-size") &&
+          has("batch-size") &&
+          +cur["ubatch-size"] > +cur["batch-size"]
+        )
+          w.push(["warn", "ubatch-size is larger than batch-size."]);
+        if (
+          has("cache-type-v") &&
+          !["f32", "f16", "bf16"].includes(cur["cache-type-v"]) &&
+          cur["flash-attn"] === "off"
+        )
+          w.push([
+            "warn",
+            "A quantized V cache requires flash attention, but flash-attn = off.",
+          ]);
+        if (cur["fit"] === "off" && !has("ctx-size"))
+          w.push([
+            "info",
+            "fit = off and no ctx-size set: the context comes from the model's training context, which can be very large.",
+          ]);
+        for (const k of Object.keys(cur)) {
+          const d = MAP[k];
+          if (!d || isBool(d)) continue;
+          if (isEmpty(d, cur[k])) {
+            if (d.type !== "select")
+              w.push(["info", `${k} is included but empty, so it is omitted.`]);
+          } else if (!isValid(d, cur[k]))
+            w.push([
+              "error",
+              `${k}: "${cur[k]}" is not a valid ${d.json ? "JSON value" : d.type === "int" ? "integer" : d.type === "float" ? "number" : "value"}.`,
+            ]);
+        }
+        for (const [k] of extras)
+          if (resolveKey(k))
+            w.push([
+              "info",
+              `Extra key "${k}" is a known flag; setting it in the form keeps the outputs consistent.`,
+            ]);
+        return w;
+      }
+
+      /* =====================================================================
+   Stylesheets (shared through adoptedStyleSheets)
+   ===================================================================== */
+      const SHARED = sheet(`
+:host{display:block}
+:host([hidden]){display:none!important}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+button,.btn{font:inherit;font-size:13px;color:var(--text);background:var(--panel-2);border:1px solid var(--border);
+  border-radius:8px;padding:6px 12px;cursor:pointer;line-height:1.3;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+button:hover,.btn:hover{border-color:var(--accent)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-text);font-weight:600}
+button.primary:hover{filter:brightness(1.08)}
+button.ghost{background:transparent;border-color:transparent;padding:3px 7px}
+button.ghost:hover{border-color:var(--border)}
+button:disabled{opacity:.5;cursor:not-allowed}
+input[type=text],input[type=search],select,textarea{font:inherit;font-size:13px;color:var(--text);background:var(--panel);
+  border:1px solid var(--border);border-radius:7px;padding:6px 9px;min-width:0}
+textarea{font-family:var(--mono);font-size:12.5px;line-height:1.5;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
+.bad{border-color:var(--err)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--err) 25%,transparent)!important}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow)}
+.muted{color:var(--muted)} .small{font-size:12.5px}
+code{font-family:var(--mono);font-size:.92em}
+.switch{appearance:none;-webkit-appearance:none;width:34px;height:20px;border-radius:999px;background:var(--border);
+  position:relative;cursor:pointer;flex:none;margin:0;transition:background .15s}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .15s}
+.switch:checked{background:var(--accent)}
+.switch:checked::after{left:16px}
+.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+`);
+
+      const FIELD_CSS = sheet(`
+.row{display:grid;grid-template-columns:22px minmax(0,1fr) minmax(220px,360px) 30px;gap:12px;align-items:center;
+  padding:9px 14px 9px 11px;border-top:1px solid var(--border);border-left:3px solid transparent}
+:host(:first-child) .row{border-top:0}
+.row.local,.row.gl{border-left-color:var(--accent)}
+.row.override{border-left-color:var(--warn);background:var(--override)}
+.row.unset .ctl{opacity:.55}
+.row.unset .ctl:hover,.row.unset .ctl:focus-within{opacity:1}
+.inc{display:flex;align-items:center;justify-content:center}
+.inc input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
+.inc input:disabled{cursor:not-allowed}
+.name{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 0}
+.k{font-family:var(--mono);font-weight:600;font-size:13px}
+.al{font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-left:8px}
+.desc{font-size:12.5px;color:var(--muted);margin-top:2px}
+.dflt{font-style:italic}
+.badge{font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--border);margin-left:8px;
+  letter-spacing:.02em;white-space:nowrap;font-family:var(--mono)}
+.badge.g{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.badge.o{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
+.badge.p{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+.badge.r{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,transparent);cursor:help}
+.ctl{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ctl input[type=text],.ctl select,.ctl textarea{width:100%}
+.reset.off{visibility:hidden}
+.ngl{display:flex;gap:6px}.ngl select{flex:1}.ngl input{width:90px!important;flex:none}
+.pair{display:flex;gap:6px}
+.sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+.chips{display:flex;flex-direction:column;gap:6px}
+.chiprow{display:flex;flex-wrap:wrap;gap:4px}
+.chip{font:12px var(--mono);padding:2px 9px;border-radius:999px;border:1px solid var(--border);background:var(--panel-2);
+  color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:2px}
+.chip.on{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+.chip .cb{border:0;background:transparent;color:inherit;padding:0 3px;font:inherit;border-radius:4px;cursor:pointer}
+.chip .cb:hover{background:color-mix(in srgb,#000 15%,transparent)}
+.chip.add{opacity:.8}
+.chip.add:hover{opacity:1;border-color:var(--accent)}
+@media (max-width:820px){
+  .row{grid-template-columns:22px minmax(0,1fr) 30px}
+  .inc{grid-column:1;grid-row:1}.meta{grid-column:2;grid-row:1}.reset{grid-column:3;grid-row:1}
+  .ctl{grid-column:2/4;grid-row:2}
+}
+`);
+
+      const EDITOR_CSS = sheet(`
+.groups{display:flex;flex-direction:column;gap:10px}
+details.group{overflow:hidden}
+summary{cursor:pointer;padding:11px 16px;display:flex;align-items:center;gap:10px;font-weight:600;list-style:none;user-select:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"▸";color:var(--muted);transition:transform .15s;display:inline-block}
+details[open]>summary::before{transform:rotate(90deg)}
+summary:hover{background:var(--panel-2)}
+.gc{margin-left:auto;font-weight:400;font-size:12.5px;color:var(--muted)}
+.gc b{color:var(--accent);font-weight:600}
+.gc i{color:var(--warn);font-style:normal;font-weight:600}
+.gbody{border-top:1px solid var(--border)}
+.empty{padding:28px;text-align:center}
+`);
+
+      const OUT_CSS = sheet(`
+.box{overflow:hidden}
+.hd{display:flex;gap:12px;align-items:flex-start;padding:12px 14px}
+.tt{flex:1;min-width:0}.t{font-weight:650;font-size:14.5px}.s{font-size:12.5px;margin-top:2px}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+textarea{display:block;width:100%;border:0;border-top:1px solid var(--border);border-radius:0;background:var(--panel-2);
+  padding:12px 14px;min-height:70px;box-shadow:none!important}
+`);
+
+      const PAGE_CSS = sheet(`
+.stack{display:flex;flex-direction:column;gap:14px}
+.toolbar{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.pad{padding:14px 16px}
+.tb-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.spacer{flex:1}
+.fld{display:flex;align-items:center;gap:8px}.fld span{font-weight:600}
+#name{width:220px;font-family:var(--mono)}
+#q{flex:1;min-width:220px}
+.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;font-size:13px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px}
+.sw-i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+h2{margin:0 0 4px;font-size:18px} h3{margin:0 0 6px;font-size:15px} p{margin:0}
+.custom textarea{width:100%;margin-top:8px}
+.results{display:flex;flex-direction:column;gap:14px;margin-top:10px;scroll-margin-top:70px}
+.warns{display:flex;flex-direction:column;gap:6px}
+.w{padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel);font-size:13px}
+.w b{margin-right:4px}
+.w.info b{color:var(--accent)}
+.w.warn{border-color:color-mix(in srgb,var(--warn) 55%,var(--border))}.w.warn b{color:var(--warn)}
+.w.error{border-color:var(--err)}.w.error b{color:var(--err)}
+.cliopts{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:0 14px 12px;font-size:13px}
+.cliopts label{display:inline-flex;align-items:center;gap:6px}
+.cliopts input[type=text]{width:220px;font-family:var(--mono)}
+.fab{position:fixed;right:22px;bottom:22px;border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:5;padding:9px 16px}
+.status{font-size:13px;min-height:1.2em}
+.status.ok{color:var(--ok)}.status.warn{color:var(--warn)}.status.err{color:var(--err)}
+.pill{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--override);color:var(--warn);
+  border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);vertical-align:3px;margin-left:6px}
+#ver{width:60px}
+`);
+
+      const DLG_CSS = sheet(`
+dialog{border:1px solid var(--border);border-radius:14px;background:var(--panel);color:var(--text);padding:0;
+  width:min(780px,94vw);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dlg{padding:18px;display:flex;flex-direction:column;gap:12px}
+h3{margin:0;font-size:16px} p{margin:0}
+textarea{width:100%}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.row label{display:inline-flex;align-items:center;gap:6px}
+.acts{display:flex;justify-content:flex-end;gap:8px}
+`);
+
+      const APP_CSS = sheet(`
+.top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:16px;padding:10px 22px;
+  background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+.brand{font-weight:700;font-size:15px;white-space:nowrap}
+.logo{color:var(--accent)}
+nav{display:flex;gap:3px;background:var(--panel-2);padding:3px;border-radius:10px;border:1px solid var(--border)}
+nav a{padding:5px 13px;border-radius:7px;text-decoration:none;color:var(--muted);font-size:13px;font-weight:500}
+nav a:hover{color:var(--text)}
+nav a[aria-current=page]{background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
+.spacer{flex:1}
+main{max-width:1200px;margin:0 auto;padding:18px 22px 90px}
+@media (max-width:640px){.brand .muted{display:none}.top{gap:10px;padding:10px 12px}main{padding:14px 12px 90px}}
+`);
+
+      /* =====================================================================
+   Controls
+   ===================================================================== */
+      function makeChips(d, onInput) {
+        const el = h("div", { class: "chips" });
+        let sel = [];
+        const commit = () => {
+          render();
+          onInput();
+        };
+        const render = () => {
+          el.replaceChildren();
+          if (d.ordered) {
+            const row = h("div", { class: "chiprow" });
+            sel.forEach((o, i) =>
+              row.append(
+                h(
+                  "span",
+                  { class: "chip on" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "cb",
+                      title: "Move earlier",
+                      onclick: () => {
+                        if (i > 0) {
+                          [sel[i - 1], sel[i]] = [sel[i], sel[i - 1]];
+                          commit();
+                        }
+                      },
+                    },
+                    "‹",
+                  ),
+                  h("span", {}, o),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "cb",
+                      title: "Move later",
+                      onclick: () => {
+                        if (i < sel.length - 1) {
+                          [sel[i + 1], sel[i]] = [sel[i], sel[i + 1]];
+                          commit();
+                        }
+                      },
+                    },
+                    "›",
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "cb",
+                      title: "Remove",
+                      onclick: () => {
+                        sel.splice(i, 1);
+                        commit();
+                      },
+                    },
+                    "×",
+                  ),
+                ),
+              ),
+            );
+            if (!sel.length)
+              row.append(h("span", { class: "muted small" }, "none selected"));
+            const avail = h("div", { class: "chiprow" });
+            d.opts
+              .filter((o) => !sel.includes(o))
+              .forEach((o) =>
+                avail.append(
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "chip add",
+                      onclick: () => {
+                        sel.push(o);
+                        commit();
+                      },
+                    },
+                    "+ " + o,
+                  ),
+                ),
+              );
+            if (d.def)
+              avail.append(
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "chip add",
+                    title: "Restore llama.cpp default order",
+                    onclick: () => {
+                      sel = d.def.split(d.sep);
+                      commit();
+                    },
+                  },
+                  "↺ default order",
+                ),
+              );
+            el.append(row, avail);
+          } else {
+            const row = h("div", { class: "chiprow" });
+            const all = [...d.opts, ...sel.filter((o) => !d.opts.includes(o))];
+            all.forEach((o) =>
+              row.append(
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "chip" + (sel.includes(o) ? " on" : ""),
+                    "aria-pressed": String(sel.includes(o)),
+                    onclick: () => {
+                      const s = new Set(sel);
+                      s.has(o) ? s.delete(o) : s.add(o);
+                      sel = all.filter((x) => s.has(x));
+                      commit();
+                    },
+                  },
+                  o,
+                ),
+              ),
+            );
+            el.append(row);
+          }
+        };
+        render();
+        return {
+          el,
+          get: () => sel.join(d.sep),
+          set: (v) => {
+            sel = String(v ?? "")
+              .split(d.sep)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            render();
+          },
+        };
+      }
+
+      function makeControl(d, onInput) {
+        if (isBool(d)) {
+          const cb = h("input", { type: "checkbox", class: "switch" });
+          const txt = h("span", { class: "muted" });
+          const upd = () => {
+            txt.textContent = cb.checked ? "enabled" : "disabled";
+          };
+          cb.addEventListener("change", () => {
+            upd();
+            onInput();
+          });
+          upd();
+          return {
+            el: h("label", { class: "sw" }, cb, txt),
+            get: () => cb.checked,
+            set: (v) => {
+              cb.checked = !!v;
+              upd();
+            },
+          };
+        }
+        if (d.type === "select") {
+          const s = h("select");
+          if (d.blank != null) s.append(h("option", { value: "" }, d.blank));
+          for (const o of d.opts) {
+            const [v, l] = Array.isArray(o) ? o : [o, o];
+            s.append(h("option", { value: v }, l));
+          }
+          s.addEventListener("change", onInput);
+          return {
+            el: s,
+            get: () => s.value,
+            set: (v) => {
+              v = String(v ?? "");
+              if (![...s.options].some((o) => o.value === v))
+                s.append(h("option", { value: v }, v + " (custom)"));
+              s.value = v;
+            },
+          };
+        }
+        if (d.type === "ngl") {
+          const s = h(
+            "select",
+            {},
+            h("option", { value: "auto" }, "auto"),
+            h("option", { value: "all" }, "all"),
+            h("option", { value: "n" }, "exact number…"),
+          );
+          const n = h("input", {
+            type: "text",
+            inputmode: "numeric",
+            placeholder: "layers",
+          });
+          const vis = () => {
+            n.hidden = s.value !== "n";
+          };
+          s.addEventListener("change", () => {
+            if (s.value === "n" && !n.value) n.value = "99";
+            vis();
+            onInput();
+          });
+          n.addEventListener("input", () => {
+            n.classList.toggle("bad", !/^\d*$/.test(n.value.trim()));
+            onInput();
+          });
+          vis();
+          return {
+            el: h("div", { class: "ngl" }, s, n),
+            get: () => (s.value === "n" ? n.value.trim() : s.value),
+            set: (v) => {
+              v = String(v ?? "auto")
+                .trim()
+                .toLowerCase();
+              if (v === "" || v === "auto" || v === "all")
+                s.value = v || "auto";
+              else {
+                s.value = "n";
+                n.value = v;
+              }
+              vis();
+            },
+          };
+        }
+        if (d.type === "chips") return makeChips(d, onInput);
+        if (d.type === "pair") {
+          const a = h("input", {
+            type: "text",
+            inputmode: "numeric",
+            placeholder: "start",
+          });
+          const b = h("input", {
+            type: "text",
+            inputmode: "numeric",
+            placeholder: "end",
+          });
+          a.addEventListener("input", onInput);
+          b.addEventListener("input", onInput);
+          return {
+            el: h("div", { class: "pair" }, a, b),
+            get: () =>
+              [a.value.trim(), b.value.trim()].filter(Boolean).join(" "),
+            set: (v) => {
+              const p = String(v ?? "")
+                .trim()
+                .split(/\s+/);
+              a.value = p[0] || "";
+              b.value = p[1] || "";
+            },
+          };
+        }
+        // text / path / int / float
+        const num = d.type === "int" || d.type === "float";
+        const inp = d.long
+          ? h("textarea", { rows: "2", spellcheck: "false" })
+          : h("input", {
+              type: "text",
+              spellcheck: "false",
+              autocomplete: "off",
+            });
+        if (num)
+          inp.setAttribute(
+            "inputmode",
+            d.type === "int" ? "numeric" : "decimal",
+          );
+        const ph =
+          d.ph ||
+          (num && d.def && /^[-+\d.]+$/.test(d.def) ? d.def : "") ||
+          (d.type === "path" ? "absolute path recommended" : "");
+        if (ph) inp.placeholder = ph;
+        const wrap = h("div", {}, inp);
+        if (d.sug) {
+          const id = "dl-" + d.key,
+            dl = h("datalist", { id });
+          d.sug.forEach((o) => dl.append(h("option", { value: o })));
+          inp.setAttribute("list", id);
+          wrap.append(dl);
+        }
+        const check = () => {
+          const ok = isValid(d, inp.value);
+          inp.classList.toggle("bad", !ok);
+          inp.title = ok ? "" : "Invalid value";
+        };
+        inp.addEventListener("input", () => {
+          check();
+          onInput();
+        });
+        if (num)
+          inp.addEventListener("keydown", (e) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+            const base = parseFloat(
+              inp.value !== ""
+                ? inp.value
+                : /^[-+\d.]+$/.test(d.def || "")
+                  ? d.def
+                  : "0",
+            );
+            if (!isFinite(base)) return;
+            e.preventDefault();
+            const st =
+              (d.step || (d.type === "int" ? 1 : 0.05)) *
+              (e.shiftKey ? 10 : 1) *
+              (e.key === "ArrowUp" ? 1 : -1);
+            const r = base + st;
+            inp.value =
+              d.type === "int" ? String(Math.round(r)) : String(+r.toFixed(4));
+            check();
+            onInput();
+          });
+        return {
+          el: wrap,
+          get: () => inp.value,
+          set: (v) => {
+            inp.value = v ?? "";
+            check();
+          },
+        };
+      }
+
+      /* =====================================================================
+   <flag-field>
+   ===================================================================== */
+      class FlagField extends HTMLElement {
+        ensure() {
+          if (this._built) return;
+          this._built = true;
+          const d = this.def,
+            sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, FIELD_CSS];
+          const dd =
+            d.def ?? (isBool(d) ? (d.dv ? "enabled" : "disabled") : "");
+          sr.innerHTML = /* HTML */ `<div class="row unset">
+            <label class="inc"
+              ><input
+                type="checkbox"
+                class="incbox"
+                aria-label="Include --${esc(d.key)}"
+            /></label>
+            <div class="meta">
+              <div class="name">
+                <code class="k">--${esc(d.key)}</code
+                >${d.al ? `<span class="al">${esc(d.al.split(/\s+/).join(", "))}</span>` : ""}<span
+                  class="badge g"
+                  hidden
+                  >global</span
+                ><span class="badge o" hidden>override</span
+                >${d.preset ? '<span class="badge p" title="Only valid in preset INI files, not a CLI flag">preset only</span>' : ""}${d.router ? `<span class="badge r" title="${esc(d.router)}">router</span>` : ""}
+              </div>
+              <div class="desc">
+                ${esc(d.desc)}${dd ? ` <span class="dflt">· default: ${esc(dd)}</span>` : ""}
+              </div>
+            </div>
+            <div class="ctl"></div>
+            <button
+              type="button"
+              class="ghost reset off"
+              title="Reset to the global value"
+            >
+              ↺
+            </button>
+          </div>`;
+          this.row = sr.querySelector(".row");
+          this.inc = sr.querySelector(".incbox");
+          this.gB = sr.querySelector(".badge.g");
+          this.oB = sr.querySelector(".badge.o");
+          this.rs = sr.querySelector(".reset");
+          this.ctl = makeControl(d, () => this.emit(true));
+          sr.querySelector(".ctl").append(this.ctl.el);
+          this.inc.addEventListener("change", () =>
+            this.emit(this.inc.checked),
+          );
+          this.rs.addEventListener("click", () => {
+            if (this.st) {
+              this.ctl.set(this.st.gval);
+              this.emit(true);
+            }
+          });
+          this.hay = (d.key + " " + (d.al || "") + " " + d.desc).toLowerCase();
+        }
+        emit(set) {
+          this.dispatchEvent(
+            new CustomEvent("field-change", {
+              bubbles: true,
+              detail: { key: this.def.key, set, value: this.ctl.get() },
+            }),
+          );
+        }
+        sync(st) {
+          this.ensure();
+          this.st = st;
+          const d = this.def;
+          this.inc.checked = st.set;
+          this.inc.disabled = !!st.gset;
+          this.inc.parentElement.title = st.gset
+            ? "Inherited from [*]. Change the value to override it for this model."
+            : st.set
+              ? "Uncheck to remove this flag"
+              : "Check to include this flag";
+          const want = st.set ? st.value : defaultValue(d);
+          if (String(this.ctl.get()) !== String(want)) this.ctl.set(want);
+          const differs = !!st.gset && !same(d, st.value, st.gval);
+          const r = this.row.classList;
+          r.toggle("set", st.set);
+          r.toggle("unset", !st.set);
+          r.toggle("override", differs);
+          r.toggle("local", st.set && !st.gset && this.mode === "model");
+          r.toggle("gl", st.set && this.mode === "global");
+          this.gB.hidden = !st.gset;
+          this.gB.textContent = differs
+            ? "global: " + iniVal(d, st.gval)
+            : "global";
+          this.oB.hidden = !differs;
+          this.rs.classList.toggle("off", !differs);
+        }
+      }
+
+      /* =====================================================================
+   <flag-editor>
+   ===================================================================== */
+      class FlagEditor extends HTMLElement {
+        constructor() {
+          super();
+          this.values = {};
+          this.globals = {};
+          this.mode = "model";
+          this.fields = new Map();
+          this.groups = [];
+        }
+        setup(mode) {
+          this.mode = mode;
+          const sr = this.shadowRoot || this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, EDITOR_CSS];
+          sr.innerHTML = /* HTML */ `<div class="groups"></div>
+            <div class="empty card muted" hidden>
+              No flags match the current filter.
+            </div>`;
+          const wrap = sr.querySelector(".groups");
+          this.emptyEl = sr.querySelector(".empty");
+          for (const g of GROUPS) {
+            const defs = SCHEMA.filter((d) => d.group === g.id);
+            if (!defs.length) continue;
+            const cnt = h("span", { class: "gc" });
+            const body = h("div", { class: "gbody" });
+            const det = h(
+              "details",
+              { class: "group card" },
+              h("summary", {}, h("span", {}, g.title), cnt),
+              body,
+            );
+            const fields = [];
+            for (const d of defs) {
+              const f = document.createElement("flag-field");
+              f.def = d;
+              f.mode = mode;
+              f.ensure();
+              body.append(f);
+              this.fields.set(d.key, f);
+              fields.push(f);
+            }
+            wrap.append(det);
+            this.groups.push({ det, cnt, fields });
+          }
+          sr.addEventListener("field-change", (e) => this.onField(e));
+        }
+        onField(e) {
+          const { key, set, value } = e.detail;
+          if (set) this.values[key] = value;
+          else delete this.values[key];
+          this.syncKey(key);
+          this.updateCounts();
+          this.dispatchEvent(new CustomEvent("values-change"));
+        }
+        syncKey(key) {
+          const f = this.fields.get(key);
+          if (!f) return;
+          const gset = this.mode === "model" && key in this.globals;
+          f.sync({
+            set: key in this.values || gset,
+            value: key in this.values ? this.values[key] : this.globals[key],
+            gset,
+            gval: this.globals[key],
+          });
+        }
+        setData(values, globals) {
+          this.values = values;
+          this.globals = globals || {};
+          if (this.mode === "model")
+            for (const k of Object.keys(this.globals))
+              if (!(k in values)) values[k] = this.globals[k];
+          for (const k of this.fields.keys()) this.syncKey(k);
+          this.updateCounts();
+        }
+        updateCounts() {
+          for (const g of this.groups) {
+            let set = 0,
+              spec = 0;
+            for (const f of g.fields) {
+              const k = f.def.key;
+              if (!(k in this.values)) continue;
+              set++;
+              if (
+                this.mode === "model" &&
+                (!(k in this.globals) ||
+                  !same(f.def, this.values[k], this.globals[k]))
+              )
+                spec++;
+            }
+            g.cnt.innerHTML = !set
+              ? "—"
+              : this.mode === "model"
+                ? `${set} set${spec ? ` · <b>${spec} model-specific</b>` : ""}`
+                : `<b>${set} set</b>`;
+          }
+        }
+        autoOpen() {
+          for (const g of this.groups)
+            g.det.open = g.fields.some((f) => f.def.key in this.values);
+        }
+        expandAll(open) {
+          for (const g of this.groups) if (!g.det.hidden) g.det.open = open;
+        }
+        setFilter(q, onlySet) {
+          q = String(q || "")
+            .trim()
+            .toLowerCase();
+          let total = 0;
+          for (const g of this.groups) {
+            let any = 0;
+            for (const f of g.fields) {
+              const show =
+                (!q || f.hay.includes(q)) &&
+                (!onlySet || f.def.key in this.values);
+              f.hidden = !show;
+              if (show) any++;
+            }
+            g.det.hidden = !any;
+            total += any;
+            if (q && any) g.det.open = true;
+          }
+          this.emptyEl.hidden = total > 0;
+        }
+      }
+
+      /* =====================================================================
+   <output-box>
+   ===================================================================== */
+      class OutputBox extends HTMLElement {
+        ensure() {
+          if (this._b) return;
+          this._b = true;
+          const sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, OUT_CSS];
+          sr.innerHTML = /* HTML */ `<div class="card box">
+            <div class="hd">
+              <div class="tt">
+                <div class="t"></div>
+                <div class="s muted"></div>
+              </div>
+              <div class="acts">
+                ${this.hasAttribute("download") ? '<button type="button" class="dl">Download</button>' : ""}<button
+                  type="button"
+                  class="primary cp"
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+            <slot name="controls"></slot>
+            <textarea readonly spellcheck="false"></textarea>
+          </div>`;
+          this.ta = sr.querySelector("textarea");
+          this.ta.wrap = this.hasAttribute("wrap") ? "soft" : "off";
+          sr.querySelector(".t").textContent =
+            this.getAttribute("heading") || "";
+          this.subEl = sr.querySelector(".s");
+          this.cp = sr.querySelector(".cp");
+          this.cp.addEventListener("click", () => this.copy());
+          sr.querySelector(".dl")?.addEventListener("click", () => {
+            const a = h("a", {
+              href: URL.createObjectURL(
+                new Blob([this.ta.value + "\n"], { type: "text/plain" }),
+              ),
+              download: this.getAttribute("download") || "preset.ini",
+            });
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          });
+          this.ta.addEventListener("focus", () => this.ta.select());
+        }
+        connectedCallback() {
+          this.ensure();
+        }
+        async copy() {
+          const v = this.ta.value;
+          try {
+            await navigator.clipboard.writeText(v);
+          } catch {
+            this.ta.focus();
+            this.ta.select();
+            document.execCommand("copy");
+          }
+          this.cp.textContent = "Copied ✓";
+          clearTimeout(this._t);
+          this._t = setTimeout(() => {
+            this.cp.textContent = "Copy";
+          }, 1400);
+        }
+        set value(v) {
+          this.ensure();
+          this.ta.value = v;
+          this.ta.rows = Math.min(28, Math.max(3, v.split("\n").length + 1));
+        }
+        get value() {
+          return this.ta?.value || "";
+        }
+        set sub(v) {
+          this.ensure();
+          this.subEl.textContent = v;
+        }
+      }
+
+      /* =====================================================================
+   <ini-import>
+   ===================================================================== */
+      class IniImport extends HTMLElement {
+        connectedCallback() {
+          if (this._b) return;
+          this._b = true;
+          const sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, DLG_CSS];
+          sr.innerHTML = /* HTML */ `<dialog>
+            <div class="dlg">
+              <h3>Import from INI</h3>
+              <p class="muted small">
+                Paste a preset file (or part of one), or open a file. Keys may
+                use long names, short aliases (<code>c</code>,
+                <code>ngl</code>…), <code>no-</code> prefixes or
+                <code>LLAMA_ARG_*</code> env names. Commented lines are ignored.
+              </p>
+              <textarea
+                id="ta"
+                rows="14"
+                spellcheck="false"
+                placeholder="[my-model]&#10;model = C:\\models\\model.gguf&#10;ctx-size = 8192"
+              ></textarea>
+              <div class="row">
+                <label class="btn"
+                  >Open file…<input
+                    type="file"
+                    id="file"
+                    accept=".ini,.txt,text/plain"
+                    hidden
+                /></label>
+                <label
+                  >Section
+                  <select id="sec"></select
+                ></label>
+                <span id="info" class="muted small"></span>
+              </div>
+              <div class="acts">
+                <button type="button" id="cancel">Cancel</button
+                ><button type="button" class="primary" id="ok" disabled>
+                  Load section
+                </button>
+              </div>
+            </div>
+          </dialog>`;
+          const $ = (s) => sr.querySelector(s);
+          this.dlg = $("dialog");
+          this.ta = $("#ta");
+          this.sel = $("#sec");
+          this.okB = $("#ok");
+          this.info = $("#info");
+          this.ta.addEventListener("input", () => this.reparse());
+          $("#file").addEventListener("change", async (e) => {
+            const f = e.target.files[0];
+            if (!f) return;
+            this.ta.value = await f.text();
+            e.target.value = "";
+            this.reparse();
+          });
+          $("#cancel").addEventListener("click", () => this.dlg.close());
+          this.okB.addEventListener("click", () => {
+            const s = this.secs[+this.sel.value];
+            if (!s) return;
+            const docV = this.secs
+              .flatMap((x) => x.entries)
+              .find(([k]) => k === "version");
+            this._out = {
+              name: s.name,
+              ...toValues(s.entries),
+              docVersion: docV ? docV[1] : null,
+            };
+            this.dlg.close();
+          });
+          this.dlg.addEventListener("close", () => {
+            const r = this._out || null;
+            this._out = null;
+            this._res?.(r);
+            this._res = null;
+          });
+        }
+        reparse() {
+          this.secs = parseIni(this.ta.value);
+          this.sel.replaceChildren();
+          this.secs.forEach((s, i) => {
+            const n = s.entries.filter(([k]) => k !== "version").length;
+            if (!n) return;
+            this.sel.append(
+              h(
+                "option",
+                { value: String(i) },
+                `${s.name === "" ? "(top level)" : "[" + s.name + "]"} — ${n} key${n === 1 ? "" : "s"}`,
+              ),
+            );
+          });
+          const opts = this.opts || {};
+          const valid = (i) =>
+            [...this.sel.options].some((o) => o.value === String(i));
+          let idx = this.secs.findIndex(
+            (s, i) => s.name === opts.prefer && valid(i),
+          );
+          if (idx < 0 && opts.avoid)
+            idx = this.secs.findIndex(
+              (s, i) => s.name !== opts.avoid && s.name !== "" && valid(i),
+            );
+          if (idx >= 0) this.sel.value = String(idx);
+          this.okB.disabled = !this.sel.options.length;
+          this.info.textContent = this.sel.options.length
+            ? `${this.sel.options.length} section(s) found`
+            : this.ta.value.trim()
+              ? "No keys found"
+              : "";
+        }
+        open(opts = {}) {
+          this.opts = opts;
+          this.reparse();
+          this.dlg.showModal();
+          this.ta.focus();
+          return new Promise((res) => {
+            this._res = res;
+          });
+        }
+      }
+
+      /* =====================================================================
+   <theme-toggle>
+   ===================================================================== */
+      const SUN =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+      const MOON =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>';
+      class ThemeToggle extends HTMLElement {
+        connectedCallback() {
+          if (this._b) return;
+          this._b = true;
+          const sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [
+            SHARED,
+            sheet("button{border-radius:999px}svg{width:16px;height:16px}"),
+          ];
+          sr.innerHTML = /* HTML */ `<button type="button"></button>`;
+          this.btn = sr.querySelector("button");
+          this.btn.addEventListener("click", () =>
+            setTheme(currentTheme() === "dark" ? "light" : "dark"),
+          );
+          document.addEventListener("lcpp:theme", () => this.update());
+          this.update();
+        }
+        update() {
+          const dark = currentTheme() === "dark";
+          this.btn.innerHTML =
+            (dark ? SUN : MOON) +
+            `<span>${dark ? "Light" : "Dark"} mode</span>`;
+          this.btn.setAttribute(
+            "aria-label",
+            `Switch to ${dark ? "light" : "dark"} mode`,
+          );
+        }
+      }
+
+      /* =====================================================================
+   <builder-page>
+   ===================================================================== */
+      const BUILDER_HTML = /* HTML */ ` <div class="stack">
+          <section class="card toolbar">
+            <div class="tb-row">
+              <label class="fld"
+                ><span>Preset name</span
+                ><input
+                  id="name"
+                  type="text"
+                  spellcheck="false"
+                  placeholder="my-model"
+              /></label>
+              <div class="spacer"></div>
+              <select id="example" aria-label="Example preset"></select>
+              <button
+                type="button"
+                id="filler"
+                title="Reload the selected example on top of your globals"
+              >
+                Load example
+              </button>
+              <button
+                type="button"
+                id="clear"
+                title="Drop all model settings, keep only the globals"
+              >
+                Start from globals
+              </button>
+              <button type="button" id="import">Import INI…</button>
+            </div>
+            <div class="tb-row">
+              <input
+                id="q"
+                type="search"
+                placeholder="Search flags by name, alias or description…"
+              />
+              <label class="chk"
+                ><input type="checkbox" class="switch" id="onlyset" /> Only set
+                flags</label
+              >
+              <button type="button" id="expand">Expand all</button>
+              <button type="button" id="collapse">Collapse all</button>
+            </div>
+            <div class="legend muted">
+              <span
+                ><i class="sw-i" style="background:var(--accent)"></i
+                >model-specific</span
+              >
+              <span
+                ><i class="sw-i" style="background:var(--warn)"></i>overrides a
+                global (↺ resets)</span
+              >
+              <span
+                ><i class="sw-i" style="background:var(--border)"></i>inherited
+                from [*] (locked on: change the value to override)</span
+              >
+              <span
+                >Left checkbox = include flag; editing a value includes it
+                automatically.</span
+              >
+            </div>
+          </section>
+
+          <flag-editor id="ed"></flag-editor>
+
+          <section class="card pad custom">
+            <h3>Extra keys</h3>
+            <p class="muted small">
+              Raw <code>key = value</code> lines appended verbatim to the model
+              section and passed as <code>--key value</code> on the CLI
+              (<code>true</code>/<code>false</code> become
+              <code>--key</code>/<code>--no-key</code>). For flags this form
+              doesn't cover.
+            </p>
+            <textarea
+              id="custom"
+              rows="3"
+              spellcheck="false"
+              placeholder="some-new-flag = 123"
+            ></textarea>
+          </section>
+
+          <section id="results" class="results">
+            <h2>Result</h2>
+            <div id="warns" class="warns"></div>
+            <output-box
+              id="ini"
+              heading="Model preset — paste into your .ini"
+              download="preset.ini"
+            ></output-box>
+            <output-box
+              id="cli"
+              heading="Standalone launch — direct CLI flags"
+              wrap
+            >
+              <div slot="controls" class="cliopts">
+                <label
+                  >Shell
+                  <select id="shell">
+                    <option value="pwsh">PowerShell</option>
+                    <option value="bash">bash / zsh</option>
+                  </select></label
+                >
+                <label
+                  >Binary <input id="bin" type="text" spellcheck="false"
+                /></label>
+                <label class="chk"
+                  ><input id="multi" type="checkbox" class="switch" /> One flag
+                  per line</label
+                >
+                <label class="chk"
+                  ><input id="use-presets" type="checkbox" class="switch" />
+                  Using presets</label
+                >
+              </div>
+            </output-box>
+            <output-box
+              id="glob"
+              heading="Global section [*] — settings not overridden by this model"
+              download="globals.ini"
+            ></output-box>
+          </section>
+        </div>
+        <button type="button" class="fab primary" id="jump">↓ Result</button>
+        <ini-import id="imp"></ini-import>`;
+
+      class BuilderPage extends HTMLElement {
+        connectedCallback() {
+          if (this._b) return;
+          this._b = true;
+          const sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, PAGE_CSS];
+          sr.innerHTML = BUILDER_HTML;
+          const $ = (s) => sr.querySelector(s);
+          this.$ = $;
+          this.ed = $("#ed");
+          this.ed.setup("model");
+          this.globals = clone(SETTINGS.globals);
+
+          const prefs = loadCliPrefs();
+          $("#bin").value = prefs.bin || "llama-server";
+          $("#multi").checked = prefs.multi !== false;
+          $("#use-presets").checked = !!prefs.usePresets;
+          const savePrefs = () => {
+            saveCliPrefs({
+              shell: $("#shell").value,
+              bin: $("#bin").value,
+              multi: $("#multi").checked,
+              usePresets: $("#use-presets").checked,
+            });
+            this.refresh();
+          };
+          for (const id of ["#shell", "#bin", "#multi", "#use-presets"]) {
+            $(id).addEventListener("input", savePrefs);
+            $(id).addEventListener("change", savePrefs);
+          }
+
+          this.ed.addEventListener("values-change", () => this.refresh());
+          $("#name").addEventListener("input", () => this.refresh());
+          $("#custom").addEventListener("input", () => this.refresh());
+          this.filt = () =>
+            this.ed.setFilter($("#q").value, $("#onlyset").checked);
+          $("#q").addEventListener("input", this.filt);
+          $("#onlyset").addEventListener("change", this.filt);
+          $("#expand").addEventListener("click", () => this.ed.expandAll(true));
+          $("#collapse").addEventListener("click", () =>
+            this.ed.expandAll(false),
+          );
+          const exSel = $("#example");
+          for (const f of FILLERS)
+            exSel.append(h("option", { value: f.name }, f.name));
+          exSel.addEventListener("change", () => this.loadFiller());
+          $("#filler").addEventListener("click", () => this.loadFiller());
+          $("#clear").addEventListener("click", () => {
+            this.ed.setData({ ...this.globals }, this.globals);
+            $("#custom").value = "";
+            this.ed.autoOpen();
+            this.filt();
+            this.refresh();
+          });
+          $("#import").addEventListener("click", async () => {
+            const r = await $("#imp").open({ avoid: "*" });
+            if (!r) return;
+            this.ed.setData({ ...this.globals, ...r.values }, this.globals);
+            if (r.name && r.name !== "*") $("#name").value = r.name;
+            $("#custom").value = r.extras
+              .map(([k, v]) => `${k} = ${v}`)
+              .join("\n");
+            this.ed.autoOpen();
+            this.filt();
+            this.refresh();
+          });
+          $("#jump").addEventListener("click", () =>
+            $("#results").scrollIntoView({
+              behavior: "smooth",
+              block: "start",
+            }),
+          );
+          document.addEventListener("lcpp:globals", (e) =>
+            this.applyGlobals(e.detail.globals),
+          );
+
+          this.loadFiller();
+          $("#shell").value =
+            prefs.shell === "bash" || prefs.shell === "pwsh"
+              ? prefs.shell
+              : guessShell(this.ed.values.model);
+          this.refresh();
+        }
+        loadFiller() {
+          const name = this.$("#example")?.value;
+          const filler = FILLERS.find((f) => f.name === name) || FILLERS[0];
+          // filler first, globals on top: on conflict the global wins
+          this.ed.setData({ ...filler.values, ...this.globals }, this.globals);
+          this.$("#name").value = filler.name;
+          this.$("#custom").value = "";
+          this.ed.autoOpen();
+          this.filt?.();
+          this.refresh();
+        }
+        applyGlobals(newG) {
+          const old = this.globals,
+            cur = this.ed.values,
+            keep = {};
+          for (const k of Object.keys(cur)) {
+            const d = MAP[k];
+            if (
+              k in old &&
+              (d ? same(d, cur[k], old[k]) : String(cur[k]) === String(old[k]))
+            )
+              continue; // was inherited → follows new global
+            keep[k] = cur[k];
+          }
+          this.globals = clone(newG);
+          this.ed.setData({ ...this.globals, ...keep }, this.globals);
+          this.filt();
+          this.refresh();
+        }
+        refresh() {
+          const $ = this.$;
+          if (!$) return;
+          const cur = this.ed.values,
+            g = this.globals;
+          const name =
+            $("#name")
+              .value.trim()
+              .replace(/[\[\]]/g, "") || "my-model";
+          const extras = parseExtras($("#custom").value);
+          const spec = modelSpecific(cur, g);
+          const n = spec.length + extras.length;
+
+          $("#ini").value = buildIni(name, spec, extras);
+          $("#ini").sub =
+            `${n} model-specific key${n === 1 ? "" : "s"}. Values equal to the globals are not repeated.`;
+          $("#ini").setAttribute("download", name + ".ini");
+
+          const usePresets = $("#use-presets").checked;
+          const lines = cliLines(cur, extras, { usePresets });
+          $("#cli").value = formatCli(lines, {
+            shell: $("#shell").value,
+            bin: $("#bin").value.trim(),
+            multi: $("#multi").checked,
+          });
+          $("#cli").sub =
+            `${lines.length} flags: globals and model settings merged, since the CLI has no [*] inheritance. Preset-only keys are left out.${usePresets ? " Preset router flags added." : ""}`;
+
+          const gb = buildGlobal(SETTINGS.version, g, cur, name);
+          $("#glob").value = gb.text;
+          $("#glob").sub =
+            `${gb.kept} inherited · ${gb.over} overridden by [${name}] (shown as comments). Edit these on the Settings page.`;
+
+          const w = computeWarnings(cur, spec, extras);
+          $("#warns").replaceChildren(
+            ...w.map(([lvl, msg]) =>
+              h(
+                "div",
+                { class: "w " + lvl },
+                h(
+                  "b",
+                  {},
+                  lvl === "error"
+                    ? "Error"
+                    : lvl === "warn"
+                      ? "Warning"
+                      : "Note",
+                ),
+                msg,
+              ),
+            ),
+          );
+        }
+      }
+
+      /* =====================================================================
+   <settings-page>
+   ===================================================================== */
+      const SETTINGS_HTML = /* HTML */ ` <div class="stack">
+          <section class="card toolbar">
+            <div>
+              <h2>
+                Global defaults
+                <span class="pill" id="dirty" hidden>unsaved changes</span>
+              </h2>
+              <p class="muted small">
+                These act as the <code>[*]</code> section of your preset file.
+                In the builder they are the defaults: only values that differ
+                from them go into the model preset. Saved in the cookie
+                <code>${SETTINGS_KEY}</code> (with a localStorage fallback where
+                cookies are blocked).
+              </p>
+            </div>
+            <div class="tb-row">
+              <label class="fld"
+                ><span>INI version</span><input id="ver" type="text"
+              /></label>
+              <div class="spacer"></div>
+              <button type="button" id="import">Import [*] from INI…</button>
+              <button type="button" id="defaults">
+                Restore built-in defaults
+              </button>
+              <button type="button" id="revert">Discard changes</button>
+              <button type="button" id="forget">Delete saved</button>
+              <button type="button" id="save" class="primary">
+                Save globals
+              </button>
+            </div>
+            <div id="status" class="status"></div>
+            <div class="tb-row">
+              <input id="q" type="search" placeholder="Search flags…" />
+              <label class="chk"
+                ><input type="checkbox" class="switch" id="onlyset" checked />
+                Only show flags set as global</label
+              >
+              <button type="button" id="expand">Expand all</button>
+              <button type="button" id="collapse">Collapse all</button>
+            </div>
+            <div class="muted small">
+              Tip: turn off “Only show flags set as global” to add more flags to
+              <code>[*]</code>.
+            </div>
+            <div id="unknown" class="muted small"></div>
+          </section>
+          <flag-editor id="ed"></flag-editor>
+        </div>
+        <ini-import id="imp"></ini-import>`;
+
+      class SettingsPage extends HTMLElement {
+        connectedCallback() {
+          if (this._b) return;
+          this._b = true;
+          const sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, PAGE_CSS];
+          sr.innerHTML = SETTINGS_HTML;
+          const $ = (s) => sr.querySelector(s);
+          this.$ = $;
+          this.ed = $("#ed");
+          this.ed.setup("global");
+          this.ed.addEventListener("values-change", () => {
+            this.setDirty(true);
+            this.showUnknown();
+          });
+          $("#ver").addEventListener("input", () => this.setDirty(true));
+          this.filt = () =>
+            this.ed.setFilter($("#q").value, $("#onlyset").checked);
+          $("#q").addEventListener("input", this.filt);
+          $("#onlyset").addEventListener("change", this.filt);
+          $("#expand").addEventListener("click", () => this.ed.expandAll(true));
+          $("#collapse").addEventListener("click", () =>
+            this.ed.expandAll(false),
+          );
+          $("#save").addEventListener("click", () => this.save());
+          $("#revert").addEventListener("click", () => {
+            this.load(SETTINGS);
+            this.status("Reverted to the saved globals.", "");
+          });
+          $("#defaults").addEventListener("click", () => {
+            this.load(DEFAULT_SETTINGS);
+            this.setDirty(true);
+            this.status(
+              "Built-in defaults loaded. Click “Save globals” to keep them.",
+              "warn",
+            );
+          });
+          $("#forget").addEventListener("click", () => {
+            if (
+              !confirm(
+                "Delete the saved globals and return to the built-in defaults?",
+              )
+            )
+              return;
+            Store.del(SETTINGS_KEY);
+            SETTINGS = clone(DEFAULT_SETTINGS);
+            this.load(SETTINGS);
+            this.broadcast();
+            this.status(
+              "Saved globals deleted; using the built-in defaults.",
+              "ok",
+            );
+          });
+          $("#import").addEventListener("click", async () => {
+            const r = await $("#imp").open({ prefer: "*" });
+            if (!r) return;
+            const v = { ...r.values };
+            for (const [k, val] of r.extras) v[k] = val;
+            this.ed.setData(v, {});
+            if (r.version || r.docVersion)
+              $("#ver").value = r.version || r.docVersion;
+            this.ed.autoOpen();
+            this.filt();
+            this.setDirty(true);
+            this.showUnknown();
+            this.status(
+              `Imported ${Object.keys(v).length} keys from ${r.name ? "[" + r.name + "]" : "the top level"}. Not saved yet.`,
+              "warn",
+            );
+          });
+          this.load(SETTINGS);
+        }
+        load(s) {
+          this.ed.setData(clone(s.globals), {});
+          this.$("#ver").value = s.version;
+          this.ed.autoOpen();
+          this.filt();
+          this.setDirty(false);
+          this.showUnknown();
+        }
+        setDirty(v) {
+          this.$("#dirty").hidden = !v;
+        }
+        status(msg, cls) {
+          const el = this.$("#status");
+          el.textContent = msg;
+          el.className = "status " + (cls || "");
+        }
+        showUnknown() {
+          const u = Object.keys(this.ed.values).filter((k) => !MAP[k]);
+          this.$("#unknown").textContent = u.length
+            ? `Unrecognised keys kept as-is: ${u.join(", ")}`
+            : "";
+        }
+        broadcast() {
+          document.dispatchEvent(
+            new CustomEvent("lcpp:globals", { detail: clone(SETTINGS) }),
+          );
+        }
+        save() {
+          const g = {};
+          for (const [k, v] of Object.entries(this.ed.values)) {
+            const d = MAP[k];
+            if (d ? isEmpty(d, v) : String(v).trim() === "") continue;
+            g[k] = v;
+          }
+          SETTINGS = {
+            version: this.$("#ver").value.trim() || "1",
+            globals: g,
+          };
+          const r = saveSettings(SETTINGS);
+          this.setDirty(false);
+          this.broadcast();
+          if (r.cookie)
+            this.status(
+              `Saved ${Object.keys(g).length} globals to the cookie (${r.size} bytes).`,
+              "ok",
+            );
+          else if (r.size > 3900 && r.local)
+            this.status(
+              "Too large for a cookie (~4 KB limit), so it was saved to localStorage instead.",
+              "warn",
+            );
+          else if (r.local)
+            this.status(
+              "This page cannot set cookies (Chrome blocks cookies on file:// pages), so it was saved to localStorage instead.",
+              "warn",
+            );
+          else
+            this.status(
+              "Could not save: storage is unavailable, so changes only apply to this session.",
+              "err",
+            );
+        }
+      }
+
+      /* =====================================================================
+   <lp-app>
+   ===================================================================== */
+      class LpApp extends HTMLElement {
+        connectedCallback() {
+          if (this._b) return;
+          this._b = true;
+          const sr = this.attachShadow({ mode: "open" });
+          sr.adoptedStyleSheets = [SHARED, APP_CSS];
+          sr.innerHTML = /* HTML */ ` <header class="top">
+              <div class="brand">
+                <span class="logo">◆</span> llama.cpp
+                <span class="muted">preset builder</span>
+              </div>
+              <nav>
+                <a href="#builder" data-p="builder">Builder</a
+                ><a href="#settings" data-p="settings">Settings · globals</a>
+              </nav>
+              <div class="spacer"></div>
+              <theme-toggle></theme-toggle>
+            </header>
+            <main>
+              <builder-page></builder-page
+              ><settings-page hidden></settings-page>
+            </main>`;
+          const route = () => {
+            const p = location.hash === "#settings" ? "settings" : "builder";
+            sr.querySelector("builder-page").hidden = p !== "builder";
+            sr.querySelector("settings-page").hidden = p !== "settings";
+            sr.querySelectorAll("nav a").forEach((a) =>
+              a.dataset.p === p
+                ? a.setAttribute("aria-current", "page")
+                : a.removeAttribute("aria-current"),
+            );
+            scrollTo(0, 0);
+          };
+          addEventListener("hashchange", route);
+          route();
+        }
+      }
+
+      customElements.define("flag-field", FlagField);
+      customElements.define("flag-editor", FlagEditor);
+      customElements.define("output-box", OutputBox);
+      customElements.define("ini-import", IniImport);
+      customElements.define("theme-toggle", ThemeToggle);
+      customElements.define("builder-page", BuilderPage);
+      customElements.define("settings-page", SettingsPage);
+      customElements.define("lp-app", LpApp);
+    </script>
+  </body>
+</html>
